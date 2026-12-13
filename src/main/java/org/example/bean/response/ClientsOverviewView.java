@@ -1,0 +1,88 @@
+package org.example.bean.response;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Every client of a user side by side for one period, with a health score each. */
+@Data
+@NoArgsConstructor
+public class ClientsOverviewView {
+    private LocalDate from;
+    private LocalDate to;
+    private long days;
+    private LocalDateTime generatedAt;
+
+    private int healthy;
+    private int attention;
+    private int atRisk;
+    private int notStarted;
+    /** Clients whose figures couldn't be worked out (the rest are still shown). */
+    private int failed;
+
+    /** Sums per currency (amounts in different currencies are never added together). */
+    private List<CurrencyTotal> totals = new ArrayList<>();
+    private List<ClientHealth> clients = new ArrayList<>();
+
+    @Data
+    @NoArgsConstructor
+    public static class ClientHealth {
+        private String clientId;
+        private String clientName;
+        private String currency;
+        /** OK, NOT_STARTED or FAILED */
+        private String status;
+        /** Plain-language reason when status is FAILED. */
+        private String error;
+        private Integer score;
+        /** HEALTHY, ATTENTION, AT_RISK or NOT_STARTED */
+        private String grade;
+        private List<String> reasons = new ArrayList<>();
+
+        private int itemCount;
+        /** Has stock items / has dropshipping products or orders (ever, not just in the period). */
+        private boolean hasStock;
+        private boolean hasDropshipping;
+        /** Stock and dropshipping together for the period (orders: cancelled dropshipping orders not counted). */
+        private BigDecimal sales;
+        private BigDecimal profit;
+        private BigDecimal margin;
+        private BigDecimal salesChangePct;
+        private BigDecimal profitChangePct;
+        private int orders;
+        /** The split behind the totals. */
+        private int stockOrders;
+        private BigDecimal stockSales;
+        private BigDecimal stockProfit;
+        private int dropshipOrders;
+        private BigDecimal dropshipSales;
+        private BigDecimal dropshipProfit;
+        private BigDecimal stockValue;
+        private int orderNow;
+        private int latePurchases;
+        private int waitingUnits;
+        private BigDecimal slowStockValue;
+        private BigDecimal leaks;
+        private int profitSharePct;
+        /** profit x share when profit is positive. */
+        private BigDecimal vaShare;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CurrencyTotal {
+        private String currency;
+        private int clients;
+        private BigDecimal sales;
+        private BigDecimal profit;
+        private BigDecimal stockValue;
+        private BigDecimal vaShare;
+    }
+}

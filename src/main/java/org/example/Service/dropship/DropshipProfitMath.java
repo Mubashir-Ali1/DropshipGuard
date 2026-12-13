@@ -1,0 +1,160 @@
+package org.example.Service.dropship;
+
+import org.example.entity.DropshipOrder;
+import org.example.entity.DropshipProfitRules;
+import org.example.entity.DropshipProfitRules.ExtraCost;
+import org.example.entity.DropshipRefund;
+import org.example.entity.SupplierClaim;
+import org.example.enums.RefundType;
+import org.example.enums.SupplierClaimStatus;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+/**
+ * A dropshipping order's sale and profit by the client's formula. Mirrors {@code profitParts} / {@code orderSale} in
+ * the frontend's {@code dropship-orders.model.ts}, so server figures match the Dropshipping pages; keep them in step.
+ *
+ * <ul>
+ *   <li>Cancelled: 0.</li>
+ *   <li>Refunded without refund details (older orders, or marked Refunded from the order form): no income; loses the
+ *       costs ticked in the formula's refundLosses.</li>
+ *   <li>With refund details: income minus what went back to the buyer; every cost the formula subtracts still counts
+ *       (it was really paid), eBay fees minus the fee credit, minus the return label. A full refund only keeps the
+ *       formula's extra costs when refundLosses.extraCosts is ticked.</li>
+ *   <li>A recovered supplier claim adds its amount back, whatever the status.</li>
+ * </ul>
+ */
+public final class DropshipProfitMath {
+
+    public static final String CANCELLED = "Cancelled";
+    public static final String REFUNDED = "Refunded";
+
+    private DropshipProfitMath() {
+    }
+
+    /** price × qty + shipping the buyer paid, whatever the status. */
+    public static BigDecimal gross(DropshipOrder o) {
+        return nz(o.getItemPrice()).multiply(BigDecimal.valueOf(qty(o))).add(nz(o.getShippingCharged())).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * What the buyer paid in the end: the order amount minus a partial refund. Cancelled and fully refunded orders
+     * bring in nothing.
+     */
+    public static BigDecimal sale(DropshipOrder o) {
+        if (CANCELLED.equals(o.getStatus())) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        DropshipRefund r = o.getRefund();
+        if (r != null) {
+            if (r.getType() == RefundType.FULL) {
+                return BigDecimal.ZERO.setScale(2);
+            }
+            return gross(o).subtract(nz(r.getAmount())).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        }
+        if (REFUNDED.equals(o.getStatus())) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        return gross(o);
+    }
+
+    /** What the supplier gave back (only a recovered claim counts). */
+    public static BigDecimal recovered(DropshipOrder o) {
+        SupplierClaim c = o.getSupplierClaim();
+        return c != null && c.getStatus() == SupplierClaimStatus.RECOVERED ? nz(c.getAmount()).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+    }
+
+    /** True for an order marked Refunded without refund details: the formula's refundLosses decide what it lost. */
+    public static boolean refundedWithoutDetails(DropshipOrder o) {
+        return REFUNDED.equals(o.getStatus()) && o.getRefund() == null;
+    }
+
+    public static BigDecimal profit(DropshipOrder o, DropshipProfitRules rules) {
+        DropshipProfitRules r = rules == null ? new DropshipProfitRules() : rules;
+        if (CANCELLED.equals(o.getStatus())) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        DropshipProfitRules.Costs d = r.getDeduct() == null ? new DropshipProfitRules.Costs() : r.getDeduct();
+        DropshipProfitRules.RefundLosses lost = r.getRefundLosses() == null ? new DropshipProfitRules.RefundLosses() : r.getRefundLosses();
+        BigDecimal itemIncome = nz(o.getItemPrice()).multiply(BigDecimal.valueOf(qty(o)));
+        BigDecimal base = itemIncome.add(r.isIncludeShippingCharged() ? nz(o.getShippingCharged()) : BigDecimal.ZERO);
+        BigDecimal profit;
+
+        if (refundedWithoutDetails(o)) {
+            profit = BigDecimal.ZERO;
+            profit = profit.subtract(cost(o.getProductCost(), d.isProductCost() && lost.isProductCost()));
+            profit = profit.subtract(cost(o.getShippingCost(), d.isShippingCost() && lost.isShippingCost()));
+            profit = profit.subtract(cost(o.getEbayFees(), d.isEbayFees() && lost.isEbayFees()));
+            profit = profit.subtract(cost(o.getOtherCharges(), d.isOtherCharges() && lost.isOtherCharges()));
+            if (lost.isExtraCosts()) {
+                profit = profit.subtract(extras(r, o, base));
+            }
+        } else {
+            DropshipRefund f = o.getRefund();
+            boolean full = f != null && f.getType() == RefundType.FULL;
+            profit = base.subtract(refunded(f, base));
+            profit = profit.subtract(cost(o.getProductCost(), d.isProductCost()));
+            profit = profit.subtract(cost(o.getShippingCost(), d.isShippingCost()));
+            profit = profit.subtract(cost(o.getOtherCharges(), d.isOtherCharges()));
+            if (d.isEbayFees()) {
+                BigDecimal credit = f == null ? BigDecimal.ZERO : nz(f.getEbayFeeCredit()).max(BigDecimal.ZERO);
+                profit = profit.subtract(nz(o.getEbayFees()).max(BigDecimal.ZERO).subtract(credit).max(BigDecimal.ZERO));
+            }
+            if (!full || lost.isExtraCosts()) {
+                profit = profit.subtract(extras(r, o, base));
+            }
+            if (f != null) {
+                profit = profit.subtract(nz(f.getReturnShippingCost()).max(BigDecimal.ZERO));
+            }
+        }
+        return profit.add(recovered(o)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** What the refund takes off the income the formula counts (never more than that income). */
+    static BigDecimal refunded(DropshipRefund f, BigDecimal base) {
+        if (f == null) {
+            return BigDecimal.ZERO;
+        }
+        if (f.getType() == RefundType.FULL) {
+            return base;
+        }
+        return nz(f.getAmount()).max(BigDecimal.ZERO).min(base);
+    }
+
+    private static BigDecimal extras(DropshipProfitRules r, DropshipOrder o, BigDecimal base) {
+        BigDecimal total = BigDecimal.ZERO;
+        if (r.getExtraCosts() != null) {
+            for (ExtraCost e : r.getExtraCosts()) {
+                BigDecimal v = extraCost(e, o, base);
+                if (v.signum() > 0) {
+                    total = total.add(v);
+                }
+            }
+        }
+        return total;
+    }
+
+    private static BigDecimal cost(BigDecimal value, boolean counted) {
+        return counted ? nz(value).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+    }
+
+    static BigDecimal extraCost(ExtraCost e, DropshipOrder o, BigDecimal incomeBase) {
+        BigDecimal v = nz(e.getValue());
+        if (DropshipProfitRules.PERCENT.equals(e.getType())) {
+            return incomeBase.multiply(v).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP);
+        }
+        if (DropshipProfitRules.PER_UNIT.equals(e.getType())) {
+            return v.multiply(BigDecimal.valueOf(Math.max(1, qty(o))));
+        }
+        return v;
+    }
+
+    private static int qty(DropshipOrder o) {
+        return o.getQuantity() == null ? 0 : o.getQuantity();
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+}
