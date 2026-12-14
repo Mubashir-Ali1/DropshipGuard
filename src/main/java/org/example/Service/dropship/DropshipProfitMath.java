@@ -111,6 +111,26 @@ public final class DropshipProfitMath {
         return profit.add(recovered(o)).setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * Everything the order cost, for ROI: the costs the formula subtracted (item, shipping, eBay fees after a credit,
+     * other charges, extra costs, return label). Mirrors {@code partsCost(profitParts(o))} in the frontend. Money
+     * recovered from the supplier is a return, not a lower cost. Cancelled: 0.
+     */
+    public static BigDecimal roiCost(DropshipOrder o, DropshipProfitRules rules) {
+        DropshipProfitRules r = rules == null ? new DropshipProfitRules() : rules;
+        if (CANCELLED.equals(o.getStatus())) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        BigDecimal income = BigDecimal.ZERO;
+        if (!refundedWithoutDetails(o)) {
+            BigDecimal base = nz(o.getItemPrice()).multiply(BigDecimal.valueOf(qty(o)))
+                    .add(r.isIncludeShippingCharged() ? nz(o.getShippingCharged()) : BigDecimal.ZERO);
+            income = base.subtract(refunded(o.getRefund(), base));
+        }
+        // profit = income - costs + recovered, so costs = income + recovered - profit
+        return income.add(recovered(o)).subtract(profit(o, r)).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
     /** What the refund takes off the income the formula counts (never more than that income). */
     static BigDecimal refunded(DropshipRefund f, BigDecimal base) {
         if (f == null) {

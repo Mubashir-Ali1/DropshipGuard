@@ -72,6 +72,12 @@ public class ClientsOverviewView {
         private int profitSharePct;
         /** profit x share when profit is positive. */
         private BigDecimal vaShare;
+        /** ROI: all costs (eBay fees included), profit ÷ costs, the client's part (profit − your share) ÷ costs, and their target. */
+        private BigDecimal roiCost;
+        private BigDecimal roi;
+        private BigDecimal clientProfit;
+        private BigDecimal clientRoi;
+        private int roiTarget = 25;
     }
 
     @Data

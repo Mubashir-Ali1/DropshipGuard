@@ -1,6 +1,7 @@
 package org.example.Service.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.example.Service.dashboard.ClientRoiCalc;
 import org.example.Service.dashboard.DashboardMath;
 import org.example.Service.dropship.DropshipDataService;
 import org.example.Service.dropship.DropshipProfitFormulaService;
@@ -139,8 +140,13 @@ public class ClientDetailService {
         h.setClientName(d.getClientName());
         h.setCurrency(currency);
         h.setProfitSharePct(d.getVaSharePct());
+        BigDecimal dropPrevCost = BigDecimal.ZERO;
+        for (DropshipOrder o : dropBefore) {
+            dropPrevCost = dropPrevCost.add(DropshipProfitMath.roiCost(o, rules));
+        }
         StockDashboardServiceImpl.DropshipFigures figures = new StockDashboardServiceImpl.DropshipFigures(dropActive, drop.getOrders(),
-                drop.getSales(), drop.getProfit(), drop.getLossOrders(), drop.getPreviousSales(), drop.getPreviousProfit());
+                drop.getSales(), drop.getProfit(), drop.getLossOrders(), drop.getPreviousSales(), drop.getPreviousProfit(),
+                drop.getRoiCost(), money(dropPrevCost));
         StockDashboardServiceImpl.fillHealth(h, v != null ? v : emptyStock(), figures);
         if (v == null) {
             h.getReasons().add("Stock figures missing");
@@ -217,6 +223,12 @@ public class ClientDetailService {
             d.setStockSide(stockSide(v, h));
         }
         d.setInsights(insights(stockOrders, dropNow, rules, zoneId, today, d));
+        try {
+            d.setRoi(clientRoi(client, v, h, stock, drop, dropPrevCost, rules, currency, to, zoneId));
+        } catch (Exception ex) {
+            LOG.warn("Client detail: ROI of client {} failed", client.getId(), ex);
+            d.getWarnings().add("The return on the client's money couldn't be worked out right now. Try again in a moment.");
+        }
 
         String message = !h.isHasStock() && !h.isHasDropshipping() ? "Nothing recorded for this client yet"
                 : orders == 0 ? "No orders in this period" : "Client details ready";
@@ -250,6 +262,8 @@ public class ClientDetailService {
         p.setProfit(money(c.getProfit()));
         p.setMargin(c.getMargin());
         p.setProfitEstimated(c.isProfitEstimated());
+        p.setRoiCost(money(c.getRoiCost()));
+        p.setRoi(c.getRoi());
         p.setPreviousSales(money(b.getRevenue()));
         p.setPreviousProfit(money(b.getProfit()));
         p.setSalesChangePct(DashboardMath.changePct(p.getSales(), p.getPreviousSales()));
@@ -302,6 +316,75 @@ public class ClientDetailService {
         return v;
     }
 
+    // ================================================================ ROI
+
+    /**
+     * The client's return on their money: the period (stock + dropshipping costs, the profit, the VA's share and what
+     * the client keeps), stock money still out today (deliveries not paid back, on the way) and 12 months of ROI.
+     */
+    private ClientDetailView.ClientRoi clientRoi(Client client, StockDashboardView v, ClientsOverviewView.ClientHealth h, Part stock, Part drop,
+                                                 BigDecimal dropPrevCost, DropshipProfitRules rules, String currency, LocalDate to, ZoneId zone) {
+        ClientDetailView.ClientRoi r = new ClientDetailView.ClientRoi();
+        int va = StockDashboardServiceImpl.vaSharePct(client);
+        r.setTarget(client.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : client.getRoiTarget());
+        r.setVaSharePct(va);
+        BigDecimal cost = money(nz(stock.getRoiCost()).add(nz(drop.getRoiCost())));
+        BigDecimal profit = money(nz(h.getProfit()));
+        r.setMoneyIn(cost);
+        r.setProfit(profit);
+        r.setRoi(ClientRoiCalc.roi(profit, cost));
+        r.setVaShare(ClientRoiCalc.vaShare(profit, va));
+        r.setClientProfit(ClientRoiCalc.clientProfit(profit, va));
+        r.setClientRoi(ClientRoiCalc.roi(r.getClientProfit(), cost));
+        r.setEstimated(stock.isProfitEstimated());
+
+        BigDecimal prevProfit = nz(stock.getPreviousProfit()).add(nz(drop.getPreviousProfit()));
+        BigDecimal prevCost = (v == null ? BigDecimal.ZERO : nz(v.getPrevious().getRoiCost())).add(nz(dropPrevCost));
+        r.setPreviousClientRoi(ClientRoiCalc.roi(ClientRoiCalc.clientProfit(prevProfit, va), prevCost));
+        if (r.getClientRoi() != null && r.getPreviousClientRoi() != null) {
+            r.setClientRoiChange(r.getClientRoi().subtract(r.getPreviousClientRoi()));
+        }
+
+        if (v != null && v.getItemCount() > 0) {
+            r.setHasStock(true);
+            r.setOnTheWay(money(v.getCashOnTheWay()));
+            StockDashboardView.PaybackSummary p = v.getPayback();
+            if (p != null) {
+                r.setStockToRecover(money(p.getToRecover()));
+                r.setStockOnShelf(money(p.getOnShelf()));
+                r.setOpenDeliveries(p.getOpen());
+                r.setWontPayBack(p.getWontPayBack());
+                r.setNoSales(p.getNoSales());
+                r.setPaidBackInPeriod(p.getPaidBackInPeriod());
+                r.setAvgDaysToPayBack(p.getAvgDaysToPayBack());
+            }
+            v.getAttention().stream().filter(a -> "payback".equals(a.getKey())).findFirst()
+                    .ifPresent(a -> r.setShortfall(money(a.getAmount())));
+        }
+
+        // ── 12 months, counted like the period figures ──
+        LocalDate start = ClientRoiCalc.trendStart(to);
+        ClientRoiCalc.Months months = new ClientRoiCalc.Months();
+        if (v != null) {
+            for (SalesOrder o : orderRepository.findInRange(client.getId(), start.atStartOfDay(), to.plusDays(1).atStartOfDay(), EnumSet.of(OrderStatus.CANCELLED))) {
+                String oc = StringUtils.isNullOrEmpty(o.getCurrencyType()) ? currency : o.getCurrencyType();
+                if (o.getOrderDate() == null || !currency.equalsIgnoreCase(oc)) {
+                    continue;
+                }
+                months.add(o.getOrderDate().toLocalDate(), StockDashboardServiceImpl.profitOf(o), StockDashboardServiceImpl.roiCostOf(o),
+                        o.getStatus() != OrderStatus.REFUNDED, o.isProfitEstimated());
+            }
+        }
+        if (drop.isActive()) {
+            for (DropshipOrder o : dropshipOrders(client.getId(), start, to, zone)) {
+                months.add(day(o, zone), DropshipProfitMath.profit(o, rules), DropshipProfitMath.roiCost(o, rules),
+                        !DropshipProfitMath.CANCELLED.equals(o.getStatus()), false);
+            }
+        }
+        r.setMonths(months.rows(to, va));
+        return r;
+    }
+
     // ================================================================ dropshipping
 
     private List<DropshipOrder> dropshipOrders(String clientId, LocalDate from, LocalDate to, ZoneId zone) {
@@ -313,11 +396,12 @@ public class ClientDetailService {
     private static Part dropPart(boolean active, List<DropshipOrder> now, List<DropshipOrder> before, DropshipProfitRules rules) {
         Part p = new Part();
         p.setActive(active);
-        BigDecimal sales = BigDecimal.ZERO, profit = BigDecimal.ZERO, lost = BigDecimal.ZERO;
+        BigDecimal sales = BigDecimal.ZERO, profit = BigDecimal.ZERO, lost = BigDecimal.ZERO, cost = BigDecimal.ZERO;
         for (DropshipOrder o : now) {
             BigDecimal pr = DropshipProfitMath.profit(o, rules);
             sales = sales.add(DropshipProfitMath.sale(o));
             profit = profit.add(pr);
+            cost = cost.add(DropshipProfitMath.roiCost(o, rules));
             if (DropshipProfitMath.CANCELLED.equals(o.getStatus())) {
                 p.setCancelled(p.getCancelled() + 1);
                 continue;
@@ -341,6 +425,8 @@ public class ClientDetailService {
         p.setProfit(money(profit));
         p.setLossAmount(money(lost));
         p.setMargin(pct(p.getProfit(), p.getSales()));
+        p.setRoiCost(money(cost));
+        p.setRoi(ClientRoiCalc.roi(p.getProfit(), p.getRoiCost()));
         p.setPreviousSales(money(prevSales));
         p.setPreviousProfit(money(prevProfit));
         p.setSalesChangePct(DashboardMath.changePct(p.getSales(), p.getPreviousSales()));

@@ -208,8 +208,9 @@ public class StockDashboardServiceImpl implements StockDashboardService {
 
     /** One client's dropshipping figures for the period and the period before (same length). */
     public record DropshipFigures(boolean active, int orders, BigDecimal sales, BigDecimal profit, int lossOrders,
-                           BigDecimal previousSales, BigDecimal previousProfit) {
-        static final DropshipFigures NONE = new DropshipFigures(false, 0, BigDecimal.ZERO, BigDecimal.ZERO, 0, BigDecimal.ZERO, BigDecimal.ZERO);
+                           BigDecimal previousSales, BigDecimal previousProfit, BigDecimal roiCost, BigDecimal previousRoiCost) {
+        static final DropshipFigures NONE = new DropshipFigures(false, 0, BigDecimal.ZERO, BigDecimal.ZERO, 0, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO);
     }
 
     /**
@@ -225,22 +226,27 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         LocalDate prevFrom = from.minusDays(days);
         Query q = new Query(Criteria.where("clientId").is(clientId)
                 .and("date").gte(prevFrom.atStartOfDay(zone).toInstant()).lt(to.plusDays(1).atStartOfDay(zone).toInstant()));
-        q.fields().include("date", "status", "itemPrice", "quantity", "shippingCharged", "shippingCost", "ebayFees", "otherCharges", "productCost");
+        q.fields().include("date", "status", "itemPrice", "quantity", "shippingCharged", "shippingCost", "ebayFees", "otherCharges", "productCost",
+                "refund", "supplierClaim");
         DropshipProfitRules rules = DropshipProfitFormulaService.savedRules(mongo, DropshipProfitFormulaService.Scope.DROPSHIP, clientId);
         int orders = 0;
         int losses = 0;
         BigDecimal sales = BigDecimal.ZERO, profit = BigDecimal.ZERO, prevSales = BigDecimal.ZERO, prevProfit = BigDecimal.ZERO;
+        BigDecimal cost = BigDecimal.ZERO, prevCost = BigDecimal.ZERO;
         for (DropshipOrder o : mongo.find(q, DropshipOrder.class, DropshipDataService.ORDERS)) {
             if (o.getDate() == null) {
                 continue;
             }
             BigDecimal p = DropshipProfitMath.profit(o, rules);
             BigDecimal sale = DropshipProfitMath.sale(o);
+            BigDecimal c = DropshipProfitMath.roiCost(o, rules);
             if (o.getDate().atZone(zone).toLocalDate().isBefore(from)) {
                 prevSales = prevSales.add(sale);
                 prevProfit = prevProfit.add(p);
+                prevCost = prevCost.add(c);
                 continue;
             }
+            cost = cost.add(c);
             if (!DropshipProfitMath.CANCELLED.equals(o.getStatus())) {
                 orders++;
             }
@@ -250,7 +256,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             sales = sales.add(sale);
             profit = profit.add(p);
         }
-        return new DropshipFigures(true, orders, money(sales), money(profit), losses, money(prevSales), money(prevProfit));
+        return new DropshipFigures(true, orders, money(sales), money(profit), losses, money(prevSales), money(prevProfit), money(cost), money(prevCost));
     }
 
     static ZoneId zoneOf(String zone) {
@@ -296,6 +302,13 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         h.setVaShare(profit.signum() > 0
                 ? money(profit.multiply(BigDecimal.valueOf(h.getProfitSharePct())).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
                 : money(BigDecimal.ZERO));
+        // ROI: the client pays every cost; the VA's share comes off a profit, a loss stays with the client.
+        BigDecimal roiCost = money(nz(v.getCurrent().getRoiCost()).add(nz(d.roiCost())));
+        h.setRoiCost(roiCost);
+        h.setRoi(org.example.Service.dashboard.ClientRoiCalc.roi(profit, roiCost));
+        h.setClientProfit(money(profit.subtract(h.getVaShare())));
+        h.setClientRoi(org.example.Service.dashboard.ClientRoiCalc.roi(h.getClientProfit(), roiCost));
+        h.setRoiTarget(v.getRoiTarget());
         int lossOrders = v.getAttention().stream().filter(a -> "losses".equals(a.getKey())).mapToInt(Attention::getCount).sum() + d.lossOrders();
         DashboardMath.Health health = DashboardMath.health(new DashboardMath.HealthInput(
                 v.getItemCount(), sales, profit, margin, prevProfit,
@@ -1134,12 +1147,12 @@ public class StockDashboardServiceImpl implements StockDashboardService {
     }
 
     /** Everything an order cost, for ROI: what was kept from the buyer minus the profit (never below zero). */
-    private static BigDecimal roiCostOf(SalesOrder o) {
+    static BigDecimal roiCostOf(SalesOrder o) {
         return o.netRevenue().subtract(profitOf(o)).max(BigDecimal.ZERO);
     }
 
     /** The client's formula result; if it couldn't be worked out, sale - fees - shipping - stock cost. */
-    private static BigDecimal profitOf(SalesOrder o) {
+    static BigDecimal profitOf(SalesOrder o) {
         if (o.getNetProfit() != null) {
             return o.getNetProfit();
         }

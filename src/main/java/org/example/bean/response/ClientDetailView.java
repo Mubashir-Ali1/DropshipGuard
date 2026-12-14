@@ -58,6 +58,8 @@ public class ClientDetailView {
     private StockSide stockSide;
     private DropshipSide dropshipSide;
     private Insights insights = new Insights();
+    /** The client's return on their money: period figures, money still in stock and the 12-month trend. */
+    private ClientRoi roi;
     private List<String> warnings = new ArrayList<>();
 
     /** One kind of business in the period. */
@@ -83,6 +85,69 @@ public class ClientDetailView {
         /** Share of the combined profit / sales, percent (null when the total is 0 or negative). */
         private BigDecimal profitSharePct;
         private BigDecimal salesSharePct;
+        /** All costs the profit formula counted (eBay fees included), and profit ÷ those costs in percent. */
+        private BigDecimal roiCost = BigDecimal.ZERO;
+        private BigDecimal roi;
+    }
+
+    /**
+     * The client pays for the stock and the supplier orders, so all the costs are the client's money in. The VA
+     * takes their share of a profit; a loss stays with the client. Percents have one decimal, null when nothing was spent.
+     */
+    @Data
+    @NoArgsConstructor
+    public static class ClientRoi {
+        private int target;
+        private int vaSharePct;
+        /** The period: all costs, the profit, ROI on it, the VA's share, what the client keeps and their ROI. */
+        private BigDecimal moneyIn = BigDecimal.ZERO;
+        private BigDecimal profit = BigDecimal.ZERO;
+        private BigDecimal roi;
+        private BigDecimal vaShare = BigDecimal.ZERO;
+        private BigDecimal clientProfit = BigDecimal.ZERO;
+        private BigDecimal clientRoi;
+        /** The same for the period before, to compare. */
+        private BigDecimal previousClientRoi;
+        /** Client ROI change in points (null when either side has no costs). */
+        private BigDecimal clientRoiChange;
+        /** Some stock costs are estimates (sold before the stock arrived). */
+        private boolean estimated;
+
+        /** Stock money still out today, not the period. */
+        private boolean hasStock;
+        /** What the client's deliveries still have to bring back, the unsold units at cost, and how many deliveries. */
+        private BigDecimal stockToRecover = BigDecimal.ZERO;
+        private BigDecimal stockOnShelf = BigDecimal.ZERO;
+        private int openDeliveries;
+        /** Deliveries that won't pay back at today's prices, and about how much won't come back. */
+        private int wontPayBack;
+        private BigDecimal shortfall = BigDecimal.ZERO;
+        /** Deliveries with nothing sold yet. */
+        private int noSales;
+        /** Paid for, not arrived yet. */
+        private BigDecimal onTheWay = BigDecimal.ZERO;
+        /** Deliveries paid back in the period and their average days. */
+        private int paidBackInPeriod;
+        private Integer avgDaysToPayBack;
+
+        /** Month by month, oldest first, ending with the period's last month (12 months, empty ones included). */
+        private List<RoiMonth> months = new ArrayList<>();
+    }
+
+    @Data
+    @NoArgsConstructor
+    public static class RoiMonth {
+        /** First day of the month. */
+        private LocalDate month;
+        private int orders;
+        private BigDecimal cost = BigDecimal.ZERO;
+        private BigDecimal profit = BigDecimal.ZERO;
+        private BigDecimal clientProfit = BigDecimal.ZERO;
+        private BigDecimal roi;
+        private BigDecimal clientRoi;
+        /** The month isn't over yet (it ends after the period). */
+        private boolean partial;
+        private boolean estimated;
     }
 
     @Data
