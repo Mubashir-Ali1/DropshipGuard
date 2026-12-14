@@ -3,6 +3,7 @@ package org.example.Service.impl;
 import lombok.RequiredArgsConstructor;
 import org.example.Service.ReorderService;
 import org.example.Service.StockService;
+import org.example.Service.dashboard.OrdersDashboardCalc;
 import org.example.Service.notification.StockAlertCreatedEvent;
 import org.example.Service.reorder.ReorderCalculator;
 import org.example.Service.stock.StockLedger;
@@ -271,6 +272,7 @@ public class ReorderServiceImpl implements ReorderService {
         ReorderReportView report = new ReorderReportView();
         report.setClientId(clientId);
         report.setCurrency(firstNonBlank(client.getClientCurrency(), "USD"));
+        report.setRoiTarget(client.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : client.getRoiTarget());
         report.setToday(today);
         report.setGeneratedAt(LocalDateTime.now());
         report.setSettings(ReorderSettingsView.of(settings));
@@ -297,6 +299,9 @@ public class ReorderServiceImpl implements ReorderService {
             LocalDate d = o.getOrderDate().toLocalDate();
             st.units += o.getQuantity();
             st.orders++;
+            st.profit = st.profit.add(OrdersDashboardCalc.profit(o));
+            st.roiCost = st.roiCost.add(OrdersDashboardCalc.roiCost(o));
+            st.estimated |= o.isProfitEstimated();
             if (!d.isBefore(weekStart)) {
                 st.units7 += o.getQuantity();
             }
@@ -404,6 +409,12 @@ public class ReorderServiceImpl implements ReorderService {
         v.setUnitsSold(sales.units);
         v.setUnitsSold7(sales.units7);
         v.setOrderCount(sales.orders);
+        if (sales.orders > 0) {
+            v.setWindowProfit(sales.profit.setScale(2, RoundingMode.HALF_UP));
+            v.setRoi(sales.roiCost.signum() > 0
+                    ? sales.profit.multiply(BigDecimal.valueOf(100)).divide(sales.roiCost, 1, RoundingMode.HALF_UP) : null);
+            v.setRoiEstimated(sales.estimated);
+        }
         v.setDataDays(dataDays);
         v.setStock(Math.max(0, sv.getQtyRemaining()));
         v.setIncoming(Math.max(0, sv.getIncomingQty()));
@@ -513,6 +524,9 @@ public class ReorderServiceImpl implements ReorderService {
         int units7;
         int orders;
         LocalDate firstSale;
+        BigDecimal profit = BigDecimal.ZERO;
+        BigDecimal roiCost = BigDecimal.ZERO;
+        boolean estimated;
     }
 
     // ================================================================ helpers

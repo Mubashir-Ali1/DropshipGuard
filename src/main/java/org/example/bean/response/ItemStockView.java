@@ -45,4 +45,6 @@ public class ItemStockView {
     private int damagedSellableQty;
     /** Only filled when a single item is requested. */
     private List<BatchView> batches;
+    /** All deliveries of the item together (filled with the batches). */
+    private PaybackView payback;
 }

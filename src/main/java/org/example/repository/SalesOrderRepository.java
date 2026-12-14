@@ -26,6 +26,8 @@ public interface SalesOrderRepository extends MongoRepository<SalesOrder, String
 
     List<SalesOrder> findByAllocationsBatchId(String batchId);
 
+    List<SalesOrder> findByAllocationsBatchIdIn(java.util.Collection<String> batchIds);
+
     /** Refunded orders recorded before refunds were tracked (see RefundBackfill). */
     List<SalesOrder> findByStatusAndRefundIsNull(OrderStatus status);
 

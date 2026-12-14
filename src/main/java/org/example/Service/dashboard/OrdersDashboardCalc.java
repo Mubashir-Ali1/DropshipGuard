@@ -41,7 +41,7 @@ public final class OrdersDashboardCalc {
     public static final int RETURN_STALE_DAYS = 7;
     /** Fee rate rising by this many points is flagged. */
     public static final BigDecimal FEE_RISE_POINTS = BigDecimal.ONE;
-    static final int TOP_ITEMS = 5;
+    public static final int TOP_ITEMS = 5;
     static final int SHIP_ROWS = 6;
 
     private OrdersDashboardCalc() {
@@ -67,6 +67,17 @@ public final class OrdersDashboardCalc {
 
     public static BigDecimal profit(SalesOrder o) {
         return o.getNetProfit() != null ? o.getNetProfit() : earning(o).subtract(nz(o.getCostOfGoods()));
+    }
+
+    /**
+     * Everything an order cost, for ROI: what the seller kept from the buyer minus the profit.
+     * That is item cost + eBay fees + shipping + return label + other charges + formula extras.
+     */
+    public static BigDecimal roiCost(SalesOrder o) {
+        if (!counted(o)) {
+            return BigDecimal.ZERO;
+        }
+        return o.netRevenue().subtract(profit(o)).max(BigDecimal.ZERO);
     }
 
     /** True once the order left: it is shipped / delivered / returned now, or its history says it shipped. */
@@ -129,6 +140,7 @@ public final class OrdersDashboardCalc {
             k.setItemCost(k.getItemCost().add(nz(o.getCostOfGoods())));
             k.setOtherCosts(k.getOtherCosts().add(nz(o.getOtherCosts())));
             k.setNetProfit(k.getNetProfit().add(profit(o)));
+            k.setRoiCost(k.getRoiCost().add(roiCost(o)));
             if (shipped(o)) {
                 k.setShippedOrders(k.getShippedOrders() + 1);
             }
@@ -147,6 +159,8 @@ public final class OrdersDashboardCalc {
         k.setItemCost(money(k.getItemCost()));
         k.setNetProfit(money(k.getNetProfit()));
         k.setOtherCosts(money(k.getOtherCosts()));
+        k.setRoiCost(money(k.getRoiCost()));
+        k.setRoi(pct(k.getNetProfit(), k.getRoiCost()));
         k.setFormulaAdjustment(money(k.getNetProfit().subtract(k.getOrderEarning().subtract(k.getItemCost()).subtract(k.getOtherCosts()))));
         k.setMargin(pct(k.getNetProfit(), k.getSales().subtract(k.getRefunds())));
         k.setFeeRate(pct(grossFees, k.getSales()));
@@ -212,6 +226,7 @@ public final class OrdersDashboardCalc {
             r.setSales(r.getSales().add(nz(o.getSalePrice())));
             r.setOrderEarning(r.getOrderEarning().add(earning(o)));
             r.setNetProfit(r.getNetProfit().add(profit(o)));
+            r.setRoiCost(r.getRoiCost().add(roiCost(o)));
             if (ref != null) {
                 r.setRefunds(r.getRefunds() + 1);
             }
@@ -227,6 +242,8 @@ public final class OrdersDashboardCalc {
             r.setOrderEarning(money(r.getOrderEarning()));
             r.setNetProfit(money(r.getNetProfit()));
             r.setMargin(pct(r.getNetProfit(), kept));
+            r.setRoiCost(money(r.getRoiCost()));
+            r.setRoi(pct(r.getNetProfit(), r.getRoiCost()));
             r.setProfitPerUnit(r.getUnits() > 0 ? r.getNetProfit().divide(BigDecimal.valueOf(r.getUnits()), 2, RoundingMode.HALF_UP) : null);
             if (r.getNetProfit().signum() < 0) {
                 r.setCause(cause(r.getSales(), c));
@@ -256,6 +273,15 @@ public final class OrdersDashboardCalc {
 
     public static List<ItemRow> top(List<ItemRow> items) {
         return items.stream().filter(r -> r.getNetProfit().signum() > 0).limit(TOP_ITEMS).toList();
+    }
+
+    /** Items that made money but less ROI than the target (losses are listed on their own), lowest ROI first. */
+    public static List<ItemRow> belowRoiTarget(List<ItemRow> items, int target) {
+        BigDecimal t = BigDecimal.valueOf(target);
+        return items.stream()
+                .filter(r -> r.getNetProfit().signum() >= 0 && r.getRoi() != null && r.getRoi().compareTo(t) < 0)
+                .sorted(Comparator.comparing(ItemRow::getRoi).thenComparing(ItemRow::getItemTitle, Comparator.nullsLast(String::compareTo)))
+                .toList();
     }
 
     public static List<ItemRow> losses(List<ItemRow> items) {

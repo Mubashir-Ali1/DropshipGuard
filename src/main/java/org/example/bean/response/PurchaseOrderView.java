@@ -56,6 +56,8 @@ public class PurchaseOrderView {
     /** Received and nothing sold yet, so the receipt can be undone. */
     private boolean canUndoReceive;
     private List<LineView> lines;
+    /** Received purchases: money put in, money back from sales so far, payback and ROI. */
+    private PaybackView payback;
 
     @Data
     @NoArgsConstructor
@@ -71,6 +73,8 @@ public class PurchaseOrderView {
         /** From the batch: units sold and still in stock. */
         private int qtySold;
         private int qtyRemaining;
+        /** Received lines: this delivery's payback. */
+        private PaybackView payback;
     }
 
     public static PurchaseOrderView of(PurchaseOrder po, Map<String, StockBatch> batchesById, LocalDate today) {

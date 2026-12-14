@@ -49,10 +49,23 @@ public class ClientServiceImpl implements ClientService {
         client.setClientCurrency(req.getClientCurrency());
         client.setClientProfitShare(req.getClientProfitShare());
         client.setScheduleEmailTime(req.getScheduleEmailTime());
+        String roiError = roiTargetError(req.getRoiTarget());
+        if (roiError != null) {
+            return new CommonView(400, roiError);
+        }
+        client.setRoiTarget(req.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : req.getRoiTarget());
         client.setCreatedDate(LocalDateTime.now());
 
         Client saved = clientRepository.save(client);
         return new CommonView(200, "Client created successfully", saved);
+    }
+
+    /** A ROI target is a whole percent from 1 to 1000; null means "keep the current one". */
+    private static String roiTargetError(Integer roiTarget) {
+        if (roiTarget != null && (roiTarget < 1 || roiTarget > Client.MAX_ROI_TARGET)) {
+            return "ROI target must be between 1 and " + Client.MAX_ROI_TARGET + "%";
+        }
+        return null;
     }
 
     @Override
@@ -101,6 +114,10 @@ public class ClientServiceImpl implements ClientService {
         if (req.getClientProfitShare() < 0 || req.getClientProfitShare() > 100) {
             return new CommonView(400, "Profit share must be between 0 and 100%");
         }
+        String roiError = roiTargetError(req.getRoiTarget());
+        if (roiError != null) {
+            return new CommonView(400, roiError);
+        }
 
         // The owner never changes through an edit (a missing or different userId in the request is ignored).
         String ownerId = isNullOrEmpty(client.getUserId()) ? blankToNull(req.getUserId()) : client.getUserId();
@@ -134,6 +151,9 @@ public class ClientServiceImpl implements ClientService {
         client.setClientCurrency(currency.isEmpty() ? client.getClientCurrency() : currency);
         client.setClientProfitShare(req.getClientProfitShare());
         client.setScheduleEmailTime(req.getScheduleEmailTime());
+        if (req.getRoiTarget() != null) {
+            client.setRoiTarget(req.getRoiTarget());
+        }
 
         Client updated = clientRepository.save(client);
         return new CommonView(200, "Client updated successfully", updated);

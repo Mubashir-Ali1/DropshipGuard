@@ -18,6 +18,8 @@ public class StockDashboardView {
     private String clientName;
     /** The VA's share of profit for this client, percent: 100 minus the client's share (Client.clientProfitShare). */
     private int profitSharePct;
+    /** The client's ROI target, percent (Client.roiTarget, default 25). */
+    private int roiTarget = 25;
     private String currency;
     private LocalDate from;
     private LocalDate to;
@@ -75,6 +77,38 @@ public class StockDashboardView {
     private List<CostTrend> costTrends = new ArrayList<>();
     private SupplierScorecard suppliers;
     private MoneyLeaks leaks;
+    /** Money tied up in deliveries and how fast it comes back. */
+    private PaybackSummary payback;
+
+    @Data
+    @NoArgsConstructor
+    public static class PaybackSummary {
+        /** Deliveries with stock left that haven't paid back yet. */
+        private int open;
+        /** What those deliveries still have to bring back. */
+        private BigDecimal toRecover = BigDecimal.ZERO;
+        /** Their unsold units at cost. */
+        private BigDecimal onShelf = BigDecimal.ZERO;
+        private int wontPayBack;
+        private int noSales;
+        /** Deliveries that paid back in the period, and their average days from arrival to paid back. */
+        private int paidBackInPeriod;
+        private Integer avgDaysToPayBack;
+        /** Open deliveries, worst first (won't pay back, then no sales, then slowest). */
+        private List<PaybackRow> rows = new ArrayList<>();
+    }
+
+    @Data
+    @NoArgsConstructor
+    public static class PaybackRow {
+        private String batchId;
+        private Integer batchNumber;
+        private String itemId;
+        private String itemTitle;
+        private String purchaseOrderId;
+        private String purchaseOrderCode;
+        private PaybackView payback;
+    }
 
     // ── item health matrix: how fast an item sells vs its margin ──
     @Data
@@ -104,6 +138,8 @@ public class StockDashboardView {
         /** Units sold per day in the period. */
         private BigDecimal pace;
         private BigDecimal margin;
+        /** Return on everything spent, percent (null = nothing spent). */
+        private BigDecimal roi;
         private BigDecimal revenue;
         private BigDecimal profit;
         private int units;
@@ -248,6 +284,10 @@ public class StockDashboardView {
         private int units;
         /** Some cost is still estimated (units waiting for stock). */
         private boolean profitEstimated;
+        /** Everything the orders cost (revenue kept - profit): item cost, fees, shipping, extras. */
+        private BigDecimal roiCost = BigDecimal.ZERO;
+        /** Return on investment: profit / roiCost, percent. Null when nothing was spent. */
+        private BigDecimal roi;
     }
 
     @Data
@@ -288,6 +328,10 @@ public class StockDashboardView {
         private BigDecimal cogs = BigDecimal.ZERO;
         private BigDecimal profit = BigDecimal.ZERO;
         private BigDecimal margin;
+        /** Everything this item's orders cost (revenue kept - profit). */
+        private BigDecimal roiCost = BigDecimal.ZERO;
+        /** profit / roiCost, percent. Null when nothing was spent. */
+        private BigDecimal roi;
         private String abc;
         private int stockNow;
     }

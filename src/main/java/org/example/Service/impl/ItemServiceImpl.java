@@ -38,6 +38,7 @@ public class ItemServiceImpl implements ItemService {
     private final PurchaseOrderRepository poRepository;
     private final StockService stockService;
     private final TransactionRunner tx;
+    private final org.example.Service.stock.StockPaybackService paybackService;
 
     @Override
     public CommonView createItem(String zone, AddItemReqParam req) {
@@ -74,7 +75,9 @@ public class ItemServiceImpl implements ItemService {
     public CommonView getItemById(String zone, String itemId) {
         Item item = itemRepository.findById(itemId).orElseThrow(() -> BusinessException.notFound("Item not found"));
         ItemStockView view = stockService.buildViews(List.of(item)).get(0);
-        view.setBatches(BatchView.ofItem(batchRepository.findByItemIdOrderByPurchaseDateAscBatchNumberAsc(itemId)));
+        List<BatchView> batches = BatchView.ofItem(batchRepository.findByItemIdOrderByPurchaseDateAscBatchNumberAsc(itemId));
+        view.setBatches(batches);
+        paybackService.fillItem(view, batches, java.time.LocalDate.now());
         return new CommonView(200, "Item fetched successfully", view);
     }
 

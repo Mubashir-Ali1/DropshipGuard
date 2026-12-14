@@ -57,6 +57,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     private final SalesOrderRepository orderRepository;
     private final StockLedger stockLedger;
     private final TransactionRunner tx;
+    private final org.example.Service.stock.StockPaybackService paybackService;
 
     // ================================================================ create
 
@@ -641,7 +642,9 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         Map<String, StockBatch> batches = batchIds.isEmpty() ? Map.of()
                 : batchRepository.findAllById(batchIds).stream().collect(Collectors.toMap(StockBatch::getId, Function.identity()));
         LocalDate today = LocalDate.now();
-        return orders.stream().map(o -> PurchaseOrderView.of(o, batches, today)).toList();
+        List<PurchaseOrderView> views = orders.stream().map(o -> PurchaseOrderView.of(o, batches, today)).toList();
+        paybackService.fillPurchases(views, batches, today);
+        return views;
     }
 
     private static String receiptMessage(PurchaseOrderView v) {

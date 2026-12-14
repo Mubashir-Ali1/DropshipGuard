@@ -27,6 +27,8 @@ public class BatchView {
     private BigDecimal costChangePct;
     /** Ordered units that never arrived (purchase-order batches only). */
     private int qtyShort;
+    /** Money put in, money back from sales so far, payback and ROI (filled when an item's details are loaded). */
+    private PaybackView payback;
 
     public static BatchView of(StockBatch batch) {
         BatchView view = new BatchView();

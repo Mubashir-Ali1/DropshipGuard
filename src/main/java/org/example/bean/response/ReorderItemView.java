@@ -31,6 +31,12 @@ public class ReorderItemView {
     private int dataDays;
     private BigDecimal dailyRate;
     private ReorderCalculator.Trend trend;
+    /** Return on everything spent on this item's sales in the window, percent (null = no sales or nothing spent). */
+    private BigDecimal roi;
+    /** Profit made on those sales (the client's formula). */
+    private BigDecimal windowProfit;
+    /** Some of those orders still have an estimated cost (units waiting for stock). */
+    private boolean roiEstimated;
 
     // ── stock ──
     private int stock;

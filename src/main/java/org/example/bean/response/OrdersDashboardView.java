@@ -38,6 +38,12 @@ public class OrdersDashboardView {
     private Waterfall waterfall = new Waterfall();
     private List<ItemRow> topItems = new ArrayList<>();
     private List<ItemRow> lossItems = new ArrayList<>();
+    /** The client's ROI target, percent (Client.roiTarget, default 25). */
+    private int roiTarget = 25;
+    /** Items that made a profit but less ROI than the target, lowest ROI first (at most 5). */
+    private List<ItemRow> lowRoiItems = new ArrayList<>();
+    /** How many items are below the target in all (the list above is cut). */
+    private int lowRoiCount;
     private ToShip toShip = new ToShip();
     private List<Attention> attention = new ArrayList<>();
     private BestDay bestDay;
@@ -279,6 +285,10 @@ public class OrdersDashboardView {
         /** returnedOrders / shippedOrders, in %. Null when nothing shipped. */
         private BigDecimal returnRate;
         private boolean profitEstimated;
+        /** Everything the orders cost: sales kept - net profit (item cost, fees, shipping, extras). */
+        private BigDecimal roiCost = BigDecimal.ZERO;
+        /** Return on investment: netProfit / roiCost, percent. Null when nothing was spent. */
+        private BigDecimal roi;
     }
 
     @Data
@@ -325,6 +335,10 @@ public class OrdersDashboardView {
         /** % of sales kept. */
         private BigDecimal margin;
         private BigDecimal profitPerUnit;
+        /** Everything this item's orders cost (sales kept - net profit). */
+        private BigDecimal roiCost = BigDecimal.ZERO;
+        /** netProfit / roiCost, percent. Null when nothing was spent. */
+        private BigDecimal roi;
         private int refunds;
         /** Loss items only: what eats the money, in plain words. */
         private String cause;

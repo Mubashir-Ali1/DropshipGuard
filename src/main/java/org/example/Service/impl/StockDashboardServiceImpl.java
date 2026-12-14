@@ -89,6 +89,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
     private final StockSnapshotRepository snapshotRepository;
     private final ReorderService reorderService;
     private final MongoTemplate mongo;
+    private final org.example.Service.stock.StockPaybackService paybackService;
 
     @Override
     public CommonView getDashboard(String zone, String clientId, LocalDate fromParam, LocalDate toParam) {
@@ -320,6 +321,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         v.setClientId(clientId);
         v.setClientName(client.getClientName());
         v.setProfitSharePct(vaSharePct(client));
+        v.setRoiTarget(client.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : client.getRoiTarget());
         v.setCurrency(currency);
         v.setFrom(from);
         v.setTo(to);
@@ -424,12 +426,15 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             p.setRevenue(p.getRevenue().add(o.netRevenue()));
             p.setCogs(p.getCogs().add(nz(o.getCostOfGoods())));
             p.setProfit(p.getProfit().add(profitOf(o)));
+            p.setRoiCost(p.getRoiCost().add(roiCostOf(o)));
         }
         for (ItemPerformance p : perf.values()) {
             p.setRevenue(money(p.getRevenue()));
             p.setCogs(money(p.getCogs()));
             p.setProfit(money(p.getProfit()));
             p.setMargin(pct(p.getProfit(), p.getRevenue()));
+            p.setRoiCost(money(p.getRoiCost()));
+            p.setRoi(pct(p.getProfit(), p.getRoiCost()));
             p.setAbc(abc.getOrDefault(p.getItemId(), DashboardMath.Abc.C).name());
             p.setStockNow(stockByItem.getOrDefault(p.getItemId(), 0));
         }
@@ -528,6 +533,21 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         safe(v, "cost trends", () -> v.setCostTrends(costTrends(batches, itemById)));
         safe(v, "supplier scorecard", () -> v.setSuppliers(suppliers(pos, today, currency)));
         safe(v, "money leaks", () -> v.setLeaks(leaks(client, from, to, pos, current, currency, today)));
+        safe(v, "payback", () -> {
+            StockDashboardView.PaybackSummary p = paybackService.summary(batches, itemById, currency, from, to, today);
+            v.setPayback(p);
+            if (p.getWontPayBack() > 0) {
+                List<StockDashboardView.PaybackRow> bad = p.getRows().stream()
+                        .filter(r -> "WONT_PAY_BACK".equals(r.getPayback().getStatus())).toList();
+                BigDecimal short_ = bad.stream().map(r -> nz(r.getPayback().getShortfall())).reduce(BigDecimal.ZERO, BigDecimal::add);
+                String worst = bad.isEmpty() ? "" : " Worst: " + bad.get(0).getItemTitle() + " (delivery #" + bad.get(0).getBatchNumber() + ").";
+                v.getAttention().add(new Attention("payback", "warn",
+                        p.getWontPayBack() + " deliver" + (p.getWontPayBack() == 1 ? "y" : "ies") + " won't pay back at today's prices",
+                        "Even if the rest sells like the units so far, about " + org.example.Service.dashboard.OrdersDashboardCalc.fmtPublic(money(short_), currency)
+                                + " of what you paid won't come back." + worst + " Raise the price or sell through other channels.",
+                        p.getWontPayBack(), money(short_)));
+            }
+        });
         return v;
     }
 
@@ -562,6 +582,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             pt.setItemNumber(p.getItemNumber());
             pt.setPace(scale2(pace.get(p.getItemId())));
             pt.setMargin(p.getMargin());
+            pt.setRoi(p.getRoi());
             pt.setRevenue(p.getRevenue());
             pt.setProfit(p.getProfit());
             pt.setUnits(p.getUnits());
@@ -1072,8 +1093,9 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         if (refunded == null || refunded.isEmpty()) {
             return k;
         }
-        BigDecimal revenue = k.getRevenue(), cogs = k.getCogs(), profit = k.getProfit();
+        BigDecimal revenue = k.getRevenue(), cogs = k.getCogs(), profit = k.getProfit(), roiCost = k.getRoiCost();
         for (SalesOrder o : refunded) {
+            roiCost = roiCost.add(roiCostOf(o));
             revenue = revenue.add(o.netRevenue());
             cogs = cogs.add(nz(o.getCostOfGoods()));
             profit = profit.add(profitOf(o));
@@ -1083,6 +1105,8 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         k.setProfit(money(profit));
         k.setGrossProfit(money(k.getRevenue().subtract(k.getCogs())));
         k.setMargin(pct(k.getProfit(), k.getRevenue()));
+        k.setRoiCost(money(roiCost));
+        k.setRoi(pct(k.getProfit(), k.getRoiCost()));
         return k;
     }
 
@@ -1092,6 +1116,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             k.setRevenue(k.getRevenue().add(o.netRevenue()));
             k.setCogs(k.getCogs().add(nz(o.getCostOfGoods())));
             k.setProfit(k.getProfit().add(profitOf(o)));
+            k.setRoiCost(k.getRoiCost().add(roiCostOf(o)));
             k.setOrders(k.getOrders() + 1);
             k.setUnits(k.getUnits() + nz(o.getQuantity()));
             if (o.isProfitEstimated()) {
@@ -1103,7 +1128,14 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         k.setProfit(money(k.getProfit()));
         k.setGrossProfit(money(k.getRevenue().subtract(k.getCogs())));
         k.setMargin(pct(k.getProfit(), k.getRevenue()));
+        k.setRoiCost(money(k.getRoiCost()));
+        k.setRoi(pct(k.getProfit(), k.getRoiCost()));
         return k;
+    }
+
+    /** Everything an order cost, for ROI: what was kept from the buyer minus the profit (never below zero). */
+    private static BigDecimal roiCostOf(SalesOrder o) {
+        return o.netRevenue().subtract(profitOf(o)).max(BigDecimal.ZERO);
     }
 
     /** The client's formula result; if it couldn't be worked out, sale - fees - shipping - stock cost. */

@@ -24,4 +24,6 @@ public class AddClientReqParam {
     private String clientCurrency;
     private int clientProfitShare;
     private ClientSchedulerEmailTime scheduleEmailTime;
+    /** ROI target in percent. Null = keep the current one (default 25% on a new client). */
+    private Integer roiTarget;
 }

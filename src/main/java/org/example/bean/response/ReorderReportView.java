@@ -16,6 +16,8 @@ import java.util.List;
 public class ReorderReportView {
     private String clientId;
     private String currency;
+    /** The client's ROI target, percent (Client.roiTarget, default 25). */
+    private int roiTarget = 25;
     private LocalDate today;
     private LocalDateTime generatedAt;
     private ReorderSettingsView settings;

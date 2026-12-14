@@ -61,6 +61,36 @@ class OrdersDashboardCalcTest {
     }
 
     @Test
+    void roiIsProfitOverEverythingSpent() {
+        // Each order: kept 30, profit 11 -> spent 19 (item 10 + fees 4 + shipping 5).
+        List<SalesOrder> orders = List.of(order("a", OrderStatus.DELIVERED, TODAY), order("a", OrderStatus.PENDING, TODAY),
+                order("b", OrderStatus.CANCELLED, TODAY));
+        Kpis k = OrdersDashboardCalc.kpis(orders);
+        assertEquals(bd("38.00"), k.getRoiCost());
+        assertEquals(bd("57.9"), k.getRoi());
+        ItemRow a = OrdersDashboardCalc.items(orders).get(0);
+        assertEquals(bd("38.00"), a.getRoiCost());
+        assertEquals(bd("57.9"), a.getRoi());
+        assertEquals(bd("0"), OrdersDashboardCalc.roiCost(orders.get(2)));
+        assertNull(OrdersDashboardCalc.kpis(List.of(orders.get(2))).getRoi());
+    }
+
+    @Test
+    void itemsBelowTheRoiTargetLeaveOutLosses() {
+        SalesOrder low = order("low", OrderStatus.DELIVERED, TODAY);
+        low.setNetProfit(bd("2"));   // spent 28 -> 7.1%
+        SalesOrder mid = order("mid", OrderStatus.DELIVERED, TODAY);
+        mid.setNetProfit(bd("5"));   // spent 25 -> 20%
+        SalesOrder loss = order("loss", OrderStatus.DELIVERED, TODAY);
+        loss.setNetProfit(bd("-3"));
+        List<ItemRow> items = OrdersDashboardCalc.items(List.of(order("a", OrderStatus.DELIVERED, TODAY), low, mid, loss));
+        List<ItemRow> below = OrdersDashboardCalc.belowRoiTarget(items, 25);
+        assertEquals(List.of("low", "mid"), below.stream().map(ItemRow::getItemId).toList());
+        assertEquals(bd("7.1"), below.get(0).getRoi());
+        assertEquals(List.of("low"), OrdersDashboardCalc.belowRoiTarget(items, 10).stream().map(ItemRow::getItemId).toList());
+    }
+
+    @Test
     void cancelledOrdersOnlyCountAsCancelled() {
         Kpis k = OrdersDashboardCalc.kpis(List.of(order("a", OrderStatus.CANCELLED, TODAY)));
         assertEquals(0, k.getOrders());

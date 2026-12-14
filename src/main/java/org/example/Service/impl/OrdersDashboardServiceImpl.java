@@ -122,6 +122,11 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
         List<ItemRow> items = OrdersDashboardCalc.items(current);
         v.setTopItems(OrdersDashboardCalc.top(items));
         v.setLossItems(OrdersDashboardCalc.losses(items));
+        int roiTarget = client.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : client.getRoiTarget();
+        List<ItemRow> lowRoi = OrdersDashboardCalc.belowRoiTarget(items, roiTarget);
+        v.setRoiTarget(roiTarget);
+        v.setLowRoiCount(lowRoi.size());
+        v.setLowRoiItems(lowRoi.stream().limit(OrdersDashboardCalc.TOP_ITEMS).toList());
         v.setToShip(OrdersDashboardCalc.toShip(all, today));
         v.setBestDay(OrdersDashboardCalc.bestDay(current, days));
         v.setAttention(OrdersDashboardCalc.attention(all, current, v.getCurrent(), v.getPrevious(), v.getToShip(),
@@ -159,6 +164,14 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
                         i.getReturned() + " of " + i.getShipped() + " shipped were returned"
                                 + (i.getTopReason() == null ? "." : ", mostly \"" + i.getTopReason().toLowerCase() + "\". Check the listing and the item."),
                         i.getReturned(), null, "REFUNDS")));
+        if (v.getLowRoiCount() > 0) {
+            ItemRow w = v.getLowRoiItems().get(0);
+            extra.add(new Attention("low-roi", "warn",
+                    v.getLowRoiCount() + " item(s) below your " + v.getRoiTarget() + "% ROI target",
+                    "Lowest: \"" + w.getItemTitle() + "\" returned " + plain(w.getRoi()) + "% on what it cost."
+                            + " A higher price or a cheaper supplier would lift it.",
+                    v.getLowRoiCount(), null, null));
+        }
         var goal = v.getGoal();
         var m = v.getMonth();
         if (goal.isSet() && "BEHIND".equals(goal.getStatus()) && m.getDaysElapsed() >= 5) {
