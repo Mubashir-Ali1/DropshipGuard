@@ -1,5 +1,8 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Needs;
+import org.example.config.access.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import org.example.Service.dropship.DropshipProfitFormulaService;
 import org.example.Service.dropship.DropshipProfitFormulaService.Scope;
@@ -17,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @CrossOrigin(origins = "*")
 @RequestMapping(URIs.BASE + "/stock-orders/profit-formula")
+@Access
 public class StockProfitFormulaController {
 
     private final DropshipProfitFormulaService service;
@@ -30,6 +34,7 @@ public class StockProfitFormulaController {
     }
 
     @Operation(summary = "Profit formula of a client's stock orders (default if never changed)")
+    @Needs(Perm.ANYONE)
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView get(@RequestParam(required = false) String clientId) {
         DropshipProfitFormulaService.View v = service.get(Scope.STOCK, clientId);
@@ -37,6 +42,7 @@ public class StockProfitFormulaController {
     }
 
     @Operation(summary = "Save a client's stock profit formula and recalculate its orders")
+    @Needs(Perm.PROFIT_FORMULA)
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView save(@RequestBody(required = false) SaveRequest req) {
         if (req == null) {
@@ -47,6 +53,7 @@ public class StockProfitFormulaController {
     }
 
     @Operation(summary = "Reset a client's stock profit formula to the default (undo stays available)")
+    @Needs(Perm.PROFIT_FORMULA)
     @DeleteMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView reset(@RequestParam(required = false) String clientId, @RequestParam(required = false) Long revision) {
         DropshipProfitFormulaService.View v = service.reset(Scope.STOCK, clientId, revision);

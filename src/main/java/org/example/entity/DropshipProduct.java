@@ -11,6 +11,8 @@ import org.springframework.data.mongodb.core.mapping.FieldType;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** A product a client sells by dropshipping: saved once, reused for every order of it (DropProduct on the pages). */
 @Data
@@ -34,6 +36,7 @@ public class DropshipProduct {
     private String sourcingType;
     /** Cost per unit of the last order, prefilled on the next one. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.DROP_COSTS)
     private BigDecimal lastUnitCost;
     private Instant createdAt;
     private String createdBy;

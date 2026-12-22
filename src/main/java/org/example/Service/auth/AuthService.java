@@ -4,7 +4,9 @@ import org.bson.Document;
 import org.example.common.AuthException;
 import org.example.common.BusinessException;
 import org.example.common.SlidingWindowLimiter;
+import org.example.config.access.Perm;
 import org.example.entity.AuthSession;
+import org.example.entity.TeamRole;
 import org.example.entity.Users;
 import org.example.repository.ClientRepository;
 import org.example.repository.UserRepository;
@@ -32,11 +34,12 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * Sign-in for the owner and VAs (no sign-up: the owner creates accounts).
+ * Sign-in for the owner, VAs and VAs' team members (no sign-up: the owner creates VA accounts, a VA adds their team).
  *
  * <ul>
  *   <li>Passwords: PBKDF2 hashes; older plain-text passwords are hashed once on startup.</li>
@@ -65,32 +68,87 @@ public class AuthService {
     private final MongoTemplate mongo;
     private final UserRepository users;
     private final ClientRepository clients;
+    private final TeamRoleService roles;
     private final String ownerEmail;
     private final String ownerPassword;
     private final String ownerName;
     private final SlidingWindowLimiter failsPerEmail = new SlidingWindowLimiter(5, LOCK_WINDOW_MS);
     private final SlidingWindowLimiter failsPerIp = new SlidingWindowLimiter(20, LOCK_WINDOW_MS);
 
-    public AuthService(MongoTemplate mongo, UserRepository users, ClientRepository clients,
+    public AuthService(MongoTemplate mongo, UserRepository users, ClientRepository clients, TeamRoleService roles,
                        @Value("${app.auth.owner-email:}") String ownerEmail,
                        @Value("${app.auth.owner-password:}") String ownerPassword,
                        @Value("${app.auth.owner-name:Owner}") String ownerName) {
         this.mongo = mongo;
         this.users = users;
         this.clients = clients;
+        this.roles = roles;
         this.ownerEmail = ownerEmail == null ? "" : ownerEmail.trim().toLowerCase(Locale.ROOT);
         this.ownerPassword = ownerPassword == null ? "" : ownerPassword;
         this.ownerName = ownerName == null || ownerName.isBlank() ? "Owner" : ownerName.trim();
     }
 
-    /** Who is calling: put on the request by the auth interceptor. */
-    public record AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword) {
+    /**
+     * Who is calling: put on the request by the auth interceptor. {@code vaId} is whose business the caller works
+     * in: their own id for the owner and a VA, their VA's id for a team member. {@code clientIds}: the clients of the
+     * VA a team member works on; null = all of them (always for a VA and the owner).
+     */
+    public record AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword, String vaId,
+                           Set<Perm> perms, Set<String> clientIds, org.example.config.access.OrderLimits limits) {
+        public AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword, String vaId,
+                        Set<Perm> perms, Set<String> clientIds) {
+            this(id, name, email, role, owner, mustChangePassword, vaId, perms, clientIds, org.example.config.access.OrderLimits.NONE);
+        }
+
+        public AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword) {
+            this(id, name, email, role, owner, mustChangePassword, id, null);
+        }
+
+        public AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword, String vaId) {
+            this(id, name, email, role, owner, mustChangePassword, vaId, null);
+        }
+
+        /** A team member given no clients yet (tests and callers that don't care about clients). */
+        public AuthUser(String id, String name, String email, String role, boolean owner, boolean mustChangePassword, String vaId,
+                        Set<Perm> perms) {
+            this(id, name, email, role, owner, mustChangePassword, vaId, perms,
+                    Users.ROLE_MEMBER.equals(role) ? Set.of() : null);
+        }
+
+        /** Works on this client of their VA: always for a VA and the owner; for a team member when they were given it. */
+        public boolean seesClient(String clientId) {
+            return !member() || clientIds == null || (clientId != null && clientIds.contains(clientId));
+        }
+
+        /** A member of a VA's team (not the VA, not the owner). */
+        public boolean member() {
+            return Users.ROLE_MEMBER.equals(role);
+        }
+
+        /** May do this: always for a VA and the owner; for a team member only when their role allows it. */
+        public boolean can(Perm p) {
+            if (!member() || p == Perm.ANYONE) {
+                return true;
+            }
+            if (p == Perm.SEE_COSTS) {
+                // Figures that mix both kinds of cost need both.
+                return perms != null && perms.contains(Perm.DROP_COSTS) && perms.contains(Perm.STOCK_COSTS);
+            }
+            return perms != null && perms.contains(p);
+        }
     }
 
-    /** A user as the browser sees it (no secrets). */
+    /**
+     * A user as the browser sees it (no secrets). Team members carry their VA's id and name, their job title, their
+     * role and what it allows ({@code permissions}); for a VA and the owner {@code permissions} is null (everything).
+     * A member's {@code clientCount} is the clients they work on: all of the VA's ({@code allClients}) or those in
+     * {@code clientIds}.
+     */
     public record UserView(String id, String name, String email, String role, boolean owner, boolean active,
                            boolean mustChangePassword, Instant lastLoginAt, LocalDateTime createdAt, String contactNumber,
-                           int clientCount) {
+                           int clientCount, String vaId, String vaName, String title, int memberCount,
+                           String roleId, String roleName, List<String> permissions, boolean allClients, List<String> clientIds,
+                           Integer lockAfterDays, boolean ownOrdersOnly, Instant lastActiveAt) {
     }
 
     public record LoginResult(String token, Instant expiresAt, boolean remember, UserView user) {
@@ -218,6 +276,9 @@ public class AuthService {
         if (!u.enabled()) {
             throw new BusinessException(403, "Your account is switched off. Ask your admin to switch it back on.");
         }
+        if (u.memberRole() && teamClosed(u)) {
+            throw new BusinessException(403, TEAM_CLOSED);
+        }
         failsPerEmail.reset(email);
 
         Instant now = Instant.now();
@@ -256,8 +317,13 @@ public class AuthService {
         Users u = s.getUserId() == null ? null : users.findById(s.getUserId()).orElse(null);
         if (u == null || !u.enabled()) {
             mongo.remove(new Query(Criteria.where("_id").is(s.getId())), SESSIONS);
-            throw AuthException.unauthorized(u == null ? "Your account no longer exists. Ask your admin."
+            throw AuthException.unauthorized(u == null || u.removed() ? "Your account no longer exists. Ask your admin."
                     : "Your account is switched off. Ask your admin to switch it back on.");
+        }
+        if (u.memberRole() && teamClosed(u)) {
+            // The VA was switched off (or the link is broken): the whole team stops with them.
+            mongo.remove(new Query(Criteria.where("_id").is(s.getId())), SESSIONS);
+            throw AuthException.unauthorized(TEAM_CLOSED);
         }
         if (s.getLastSeenAt() == null || Duration.between(s.getLastSeenAt(), now).compareTo(TOUCH_EVERY) > 0) {
             Instant cap = s.getCreatedAt() == null ? now : s.getCreatedAt().plus(s.isRemember() ? MAX_LONG : MAX_SHORT);
@@ -266,9 +332,35 @@ public class AuthService {
                 next = cap;
             }
             mongo.updateFirst(new Query(Criteria.where("_id").is(s.getId())), new Update().set("lastSeenAt", now).set("expiresAt", next), SESSIONS);
+            mongo.updateFirst(new Query(Criteria.where("_id").is(u.getId())), new Update().set("lastActiveAt", now), Users.class, USERS);
         }
-        return new AuthUser(u.getId(), u.getName(), u.getEmail(), u.ownerRole() ? Users.ROLE_OWNER : Users.ROLE_VA, u.ownerRole(),
-                Boolean.TRUE.equals(u.getMustChangePassword()));
+        // A member's permissions are read on every call: a changed role applies at their next click.
+        TeamRole role = u.memberRole() ? roles.roleOf(u) : null;
+        return new AuthUser(u.getId(), u.getName(), u.getEmail(), roleOf(u), u.ownerRole(),
+                Boolean.TRUE.equals(u.getMustChangePassword()), u.memberRole() ? u.getVaId() : u.getId(),
+                u.memberRole() ? TeamRoleService.permsOf(role) : null, u.memberRole() ? clientScope(u) : null,
+                u.memberRole() ? TeamRoleService.limitsOf(role) : org.example.config.access.OrderLimits.NONE);
+    }
+
+    /** The clients a team member works on: null = all of their VA's clients. */
+    static Set<String> clientScope(Users u) {
+        if (Boolean.TRUE.equals(u.getAllClients())) {
+            return null;
+        }
+        return u.getClientIds() == null ? Set.of() : Set.copyOf(u.getClientIds());
+    }
+
+    static final String TEAM_CLOSED = "Your team's account is switched off. Ask your VA.";
+
+    /** A team member's VA is gone or switched off (so the member can't work either). */
+    private boolean teamClosed(Users member) {
+        String va = member.getVaId();
+        Users boss = va == null || va.isBlank() ? null : users.findById(va).orElse(null);
+        return boss == null || !boss.enabled() || boss.memberRole();
+    }
+
+    static String roleOf(Users u) {
+        return u.ownerRole() ? Users.ROLE_OWNER : u.memberRole() ? Users.ROLE_MEMBER : Users.ROLE_VA;
     }
 
     public void logout(String token) {
@@ -314,7 +406,7 @@ public class AuthService {
     // ================================================================ owner: accounts
 
     public List<UserView> listUsers() {
-        return users.findAll(Sort.by(Sort.Direction.ASC, "dateTime")).stream().map(this::view).toList();
+        return users.findAll(Sort.by(Sort.Direction.ASC, "dateTime")).stream().filter(u -> !u.removed()).map(this::view).toList();
     }
 
     /** A new account. Blank password = a temporary one is made; the user picks their own at first sign-in. */
@@ -356,7 +448,8 @@ public class AuthService {
         if (clash != null && !clash.getId().equals(u.getId())) {
             throw BusinessException.conflict("An account with " + email + " already exists.");
         }
-        String newRole = normalizeRole(role);
+        // A team member stays one (their VA manages them); the owner can only switch them off / on or fix details.
+        String newRole = u.memberRole() ? Users.ROLE_MEMBER : normalizeRole(role);
         boolean turnOff = Boolean.FALSE.equals(active);
         if (self && turnOff) {
             throw BusinessException.badRequest("You can't switch off your own account.");
@@ -400,7 +493,7 @@ public class AuthService {
         return users.findAll().stream().filter(x -> x.ownerRole() && x.enabled()).count();
     }
 
-    private Users requireUser(String id) {
+    Users requireUser(String id) {
         if (id == null || id.isBlank()) {
             throw BusinessException.notFound("This account no longer exists.");
         }
@@ -411,11 +504,12 @@ public class AuthService {
         if (email == null || email.isBlank()) {
             return null;
         }
-        Query q = new Query(Criteria.where("email").regex("^" + Pattern.quote(email.trim()) + "$", "i"));
+        // Removed team members keep their record (their work keeps a name) but no longer hold the email.
+        Query q = new Query(Criteria.where("email").regex("^" + Pattern.quote(email.trim()) + "$", "i").and("removedAt").is(null));
         return mongo.findOne(q, Users.class, USERS);
     }
 
-    private static String cleanEmail(String email) {
+    static String cleanEmail(String email) {
         String e = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
         if (e.isEmpty() || e.length() > 160 || !EMAIL.matcher(e).matches()) {
             throw BusinessException.badRequest("Enter a valid email address.");
@@ -423,7 +517,7 @@ public class AuthService {
         return e;
     }
 
-    private static String cleanName(String name) {
+    static String cleanName(String name) {
         String n = name == null ? "" : name.trim().replaceAll("\\s+", " ");
         if (n.isEmpty()) {
             throw BusinessException.badRequest("Enter the person's name.");
@@ -439,9 +533,42 @@ public class AuthService {
     }
 
     UserView view(Users u) {
-        int count = u.getId() == null ? 0 : clients.findByUserId(u.getId()).size();
-        return new UserView(u.getId(), u.getName(), u.getEmail(), u.ownerRole() ? Users.ROLE_OWNER : Users.ROLE_VA, u.ownerRole(),
-                u.enabled(), Boolean.TRUE.equals(u.getMustChangePassword()), u.getLastLoginAt(), u.getDateTime(), u.getContactNumber(), count);
+        boolean member = u.memberRole();
+        int count = 0;
+        boolean all = member && Boolean.TRUE.equals(u.getAllClients());
+        List<String> given = null;
+        if (member) {
+            // Only clients that still exist and still belong to the VA (a deleted client drops out by itself).
+            List<org.example.entity.Client> theirs = u.getVaId() == null ? List.of() : clients.findByUserId(u.getVaId());
+            Set<String> mine = clientScope(u);
+            given = theirs.stream().map(org.example.entity.Client::getId).filter(id -> mine == null || mine.contains(id)).toList();
+            count = given.size();
+            if (all) {
+                given = List.of();
+            }
+        } else if (u.getId() != null) {
+            count = clients.findByUserId(u.getId()).size();
+        }
+        String vaName = null;
+        int members = 0;
+        String roleId = null;
+        String roleName = null;
+        List<String> perms = null;
+        org.example.config.access.OrderLimits limits = org.example.config.access.OrderLimits.NONE;
+        if (member) {
+            vaName = u.getVaId() == null ? null : users.findById(u.getVaId()).map(Users::getName).orElse(null);
+            TeamRole r = roles.roleOf(u);
+            roleId = r == null ? null : r.getId();
+            roleName = r == null ? null : r.getName();
+            perms = TeamRoleService.keys(TeamRoleService.permsOf(r));
+            limits = TeamRoleService.limitsOf(r);
+        } else if (u.getId() != null) {
+            members = (int) mongo.count(new Query(Criteria.where("vaId").is(u.getId()).and("removedAt").is(null)), Users.class, USERS);
+        }
+        return new UserView(u.getId(), u.getName(), u.getEmail(), roleOf(u), u.ownerRole(),
+                u.enabled(), Boolean.TRUE.equals(u.getMustChangePassword()), u.getLastLoginAt(), u.getDateTime(), u.getContactNumber(), count,
+                member ? u.getVaId() : null, vaName, member ? u.getTitle() : null, members, roleId, roleName, perms, all, given,
+                limits.lockAfterDays(), limits.ownOrdersOnly(), u.getLastActiveAt() != null ? u.getLastActiveAt() : u.getLastLoginAt());
     }
 
     private static String newToken() {

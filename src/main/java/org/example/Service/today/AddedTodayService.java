@@ -3,6 +3,8 @@ package org.example.Service.today;
 import org.example.Service.dropship.DropshipDataService;
 import org.example.common.BusinessException;
 import org.example.entity.Client;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 import org.example.entity.DropshipOrder;
 import org.example.entity.SalesOrder;
 import org.example.repository.ClientRepository;
@@ -55,7 +57,7 @@ public class AddedTodayService {
      * also carry the whole order, so the page works out the profit with the client's formula.
      */
     public record Entry(String kind, String orderId, String clientId, String clientName, String currency, String orderNumber,
-                        String itemId, String title, Integer quantity, BigDecimal sale, BigDecimal profit, boolean profitEstimated,
+                        String itemId, String title, Integer quantity, BigDecimal sale, @OnlyWith(Perm.SEE_PROFIT) BigDecimal profit, boolean profitEstimated,
                         String status, int waiting, Instant at, DropshipOrder order) {
     }
 

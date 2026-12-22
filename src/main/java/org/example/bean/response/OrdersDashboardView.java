@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Stock orders dashboard for one client and period (GET /order/dashboard). Money is in {@link #currency}. */
 @Data
@@ -35,14 +37,18 @@ public class OrdersDashboardView {
     private Kpis current = new Kpis();
     private Kpis previous = new Kpis();
     private List<SeriesPoint> series = new ArrayList<>();
+    @OnlyWith(Perm.SEE_PROFIT)
     private Waterfall waterfall = new Waterfall();
     private List<ItemRow> topItems = new ArrayList<>();
+    @OnlyWith(Perm.SEE_PROFIT)
     private List<ItemRow> lossItems = new ArrayList<>();
     /** The client's ROI target, percent (Client.roiTarget, default 25). */
     private int roiTarget = 25;
     /** Items that made a profit but less ROI than the target, lowest ROI first (at most 5). */
+    @OnlyWith(Perm.SEE_PROFIT)
     private List<ItemRow> lowRoiItems = new ArrayList<>();
     /** How many items are below the target in all (the list above is cut). */
+    @OnlyWith(Perm.SEE_PROFIT)
     private int lowRoiCount;
     private ToShip toShip = new ToShip();
     private List<Attention> attention = new ArrayList<>();
@@ -72,18 +78,22 @@ public class OrdersDashboardView {
         private int daysInMonth;
         /** Days of the month gone, today included. */
         private int daysElapsed;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitSoFar = BigDecimal.ZERO;
         private int ordersSoFar;
         private BigDecimal earningSoFar = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal projectedProfit = BigDecimal.ZERO;
         private int projectedOrders;
         /** PACE (this month's pace), BLENDED (early in the month: mixed with the last 28 days) or NONE. */
         private String projectionMethod;
         /** Fewer than 7 days in: the projection is a rough early estimate. */
         private boolean early;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal lastMonthProfit = BigDecimal.ZERO;
         private int lastMonthOrders;
         /** Last month up to the same day of the month, for a fair "so far" comparison. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal lastMonthSameDayProfit = BigDecimal.ZERO;
     }
 
@@ -91,9 +101,11 @@ public class OrdersDashboardView {
     @NoArgsConstructor
     public static class GoalView {
         private boolean set;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitTarget;
         private Integer ordersTarget;
         /** % of the profit target reached so far this month. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitPct;
         private BigDecimal ordersPct;
         /** Where profit should be today to hit the target at an even pace. */
@@ -133,6 +145,7 @@ public class OrdersDashboardView {
         private int ordersInPeriod;
         private int ordersAllTime;
         private int units;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit;
         private LocalDate firstOrder;
         private LocalDate lastOrder;
@@ -176,6 +189,7 @@ public class OrdersDashboardView {
         private int returned;
         private BigDecimal returnRate;
         /** Refunds + return labels - eBay fee credits, for orders placed in the period. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal refundCost = BigDecimal.ZERO;
         private BigDecimal refundedAmount = BigDecimal.ZERO;
         private BigDecimal returnLabels = BigDecimal.ZERO;
@@ -233,8 +247,10 @@ public class OrdersDashboardView {
         /** [7][24] order counts. */
         private int[][] orders = new int[7][24];
         /** [7][24] net profit. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal[][] profit = new BigDecimal[7][24];
         private int[] ordersByDay = new int[7];
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal[] profitByDay = new BigDecimal[7];
         private int[] ordersByHour = new int[24];
         private int total;
@@ -264,17 +280,23 @@ public class OrdersDashboardView {
         /** What eBay paid out: sales - fees - shipping - refunds. */
         private BigDecimal orderEarning = BigDecimal.ZERO;
         /** Cost of the units that were sold and not put back into stock. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal itemCost = BigDecimal.ZERO;
         /** Other charges typed on orders + the profit formula's extra costs (what the formula subtracts). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal otherCosts = BigDecimal.ZERO;
         /** Sum of each order's profit (client's formula). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit = BigDecimal.ZERO;
         /** netProfit - (orderEarning - itemCost - otherCosts): what the formula adds or takes beyond that (e.g. a left-out column). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal formulaAdjustment = BigDecimal.ZERO;
         /** Net profit as % of sales kept (sales - refunds). Null with no sales. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         /** Order earning per order. */
         private BigDecimal avgOrderValue;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitPerOrder;
         /** eBay fees (before credits) as % of sales. */
         private BigDecimal feeRate;
@@ -286,8 +308,10 @@ public class OrdersDashboardView {
         private BigDecimal returnRate;
         private boolean profitEstimated;
         /** Everything the orders cost: sales kept - net profit (item cost, fees, shipping, extras). */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal roiCost = BigDecimal.ZERO;
         /** Return on investment: netProfit / roiCost, percent. Null when nothing was spent. */
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
     }
 
@@ -301,6 +325,7 @@ public class OrdersDashboardView {
         private int units;
         private BigDecimal sales;
         private BigDecimal orderEarning;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit;
         private BigDecimal refunds;
     }
@@ -313,11 +338,15 @@ public class OrdersDashboardView {
         private BigDecimal ebayFees = BigDecimal.ZERO;
         private BigDecimal shipping = BigDecimal.ZERO;
         private BigDecimal refunds = BigDecimal.ZERO;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal itemCost = BigDecimal.ZERO;
         /** Other charges + extra costs from the profit formula. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal otherCosts = BigDecimal.ZERO;
         /** Positive when the client's formula takes money away (e.g. client's share), negative when it adds. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal formulaAdjustment = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit = BigDecimal.ZERO;
     }
 
@@ -331,16 +360,22 @@ public class OrdersDashboardView {
         private int units;
         private BigDecimal sales = BigDecimal.ZERO;
         private BigDecimal orderEarning = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit = BigDecimal.ZERO;
         /** % of sales kept. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitPerUnit;
         /** Everything this item's orders cost (sales kept - net profit). */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal roiCost = BigDecimal.ZERO;
         /** netProfit / roiCost, percent. Null when nothing was spent. */
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
         private int refunds;
         /** Loss items only: what eats the money, in plain words. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private String cause;
     }
 
@@ -380,6 +415,7 @@ public class OrdersDashboardView {
         private String title;
         private String detail;
         private int count;
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal amount;
         /** Stock orders filter to open: PENDING, RETURN_REQUESTED, WAITING, REFUNDS, LOSS or null. */
         private String filter;
@@ -390,6 +426,7 @@ public class OrdersDashboardView {
     @AllArgsConstructor
     public static class BestDay {
         private LocalDate date;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit;
         private int orders;
     }

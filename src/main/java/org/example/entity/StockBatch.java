@@ -15,6 +15,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * One purchase of stock for an item (batch 1, batch 2, ...).
@@ -39,9 +41,11 @@ public class StockBatch {
     private Integer qtyRemaining;
     /** Cost of one unit, in {@link #currencyType}. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal itemCost;
     /** Extra cost for the whole batch (shipping to you, customs, ...). Spread across its units. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal extraCost;
     private String currencyType;
     /** Supplier order number or invoice reference. */

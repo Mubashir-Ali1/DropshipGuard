@@ -18,6 +18,8 @@ public interface PurchaseOrderRepository extends MongoRepository<PurchaseOrder, 
 
     Optional<PurchaseOrder> findTopByClientIdOrderByPoNumberDesc(String clientId);
 
+    boolean existsByClientIdAndPoNumber(String clientId, Integer poNumber);
+
     List<PurchaseOrder> findByLinesItemIdOrderByOrderDateDescPoNumberDesc(String itemId);
 
     List<PurchaseOrder> findByLinesItemIdInAndStatusIn(Collection<String> itemIds, Collection<PurchaseOrderStatus> statuses);

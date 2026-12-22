@@ -15,6 +15,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * One eBay order line (one item) recorded for a client.
@@ -67,9 +69,11 @@ public class SalesOrder {
 
     /** Cost of goods for all units: real batch costs plus an estimate for any shortage units. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal costOfGoods;
     /** Result of the client's profit formula. Null when the formula could not be evaluated. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal netProfit;
     /** True while part of the cost is estimated because the order is short of stock. */
     private boolean profitEstimated;
@@ -78,8 +82,11 @@ public class SalesOrder {
      * Lets the dashboards show "Other costs" next to fees, shipping and item cost.
      */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal otherCosts;
+    @OnlyWith(Perm.PROFIT_FORMULA)
     private String profitFormulaUsed;
+    @OnlyWith(Perm.PROFIT_FORMULA)
     private String profitError;
 
     /** Money given back to the buyer (full or partial) and what came back. Null when there was no refund. */

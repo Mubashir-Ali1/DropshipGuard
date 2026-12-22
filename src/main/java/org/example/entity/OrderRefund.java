@@ -11,6 +11,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * Money given back to the buyer and, when the parcel came back, what happened to the units.
@@ -35,6 +37,7 @@ public class OrderRefund {
     private List<BatchAllocation> restocked = new ArrayList<>();
     /** Cost of the restocked units: recovered, so it no longer counts against profit. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal restockedCost;
     /** Return label the seller paid for (zero if the buyer paid). */
     @Field(targetType = FieldType.DECIMAL128)

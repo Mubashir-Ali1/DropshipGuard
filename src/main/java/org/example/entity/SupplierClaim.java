@@ -9,6 +9,8 @@ import org.springframework.data.mongodb.core.mapping.FieldType;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * Money asked back from the supplier (e.g. an AliExpress dispute) for a dropshipping order. Embedded in
@@ -20,6 +22,7 @@ public class SupplierClaim {
     private SupplierClaimStatus status;
     /** RECOVERED: what the supplier gave back. OPEN: what you expect (optional, not counted yet). REJECTED: 0. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.DROP_COSTS)
     private BigDecimal amount;
     /** When the claim was opened (OPEN / REJECTED) or the money came back (RECOVERED). */
     private LocalDate date;

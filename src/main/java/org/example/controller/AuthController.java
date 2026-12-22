@@ -1,5 +1,9 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Needs;
+import org.example.config.access.Perm;
+import org.example.config.access.Access.Rule;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import org.example.Service.auth.AuthService;
@@ -19,6 +23,8 @@ import java.util.Map;
 @RestController
 @CrossOrigin(origins = "*")
 @RequestMapping(URIs.BASE + "/auth")
+@Access
+@Needs(Perm.ANYONE)
 public class AuthController {
 
     private final AuthService auth;
@@ -37,6 +43,7 @@ public class AuthController {
     }
 
     @Operation(summary = "Sign in", description = "Email + password. Returns a token for the Authorization header.")
+    @Access(Rule.PUBLIC)
     @PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> login(@RequestBody(required = false) LoginRequest req, HttpServletRequest http) {
         LoginRequest r = req == null ? new LoginRequest(null, null, false) : req;
@@ -73,12 +80,14 @@ public class AuthController {
     // ── owner only (checked by AuthInterceptor) ──
 
     @Operation(summary = "All accounts (owner)")
+    @Access(Rule.OWNER)
     @GetMapping(value = "/users", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> users() {
         return ResponseEntity.ok(new CommonView(200, "OK", auth.listUsers()));
     }
 
     @Operation(summary = "Create an account (owner)", description = "Blank password = a temporary one is generated and returned once.")
+    @Access(Rule.OWNER)
     @PostMapping(value = "/users", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> create(@RequestBody UserRequest req, HttpServletRequest http) {
         AuthUser owner = AuthInterceptor.current(http);
@@ -87,6 +96,7 @@ public class AuthController {
     }
 
     @Operation(summary = "Update an account (owner)", description = "active=false switches it off and signs it out everywhere.")
+    @Access(Rule.OWNER)
     @PutMapping(value = "/users/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> update(@PathVariable String id, @RequestBody UserRequest req, HttpServletRequest http) {
         AuthUser owner = AuthInterceptor.current(http);
@@ -95,6 +105,7 @@ public class AuthController {
     }
 
     @Operation(summary = "Reset a password (owner)", description = "Returns a new temporary password once and signs the account out everywhere.")
+    @Access(Rule.OWNER)
     @PostMapping(value = "/users/{id}/reset-password", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> reset(@PathVariable String id, HttpServletRequest http) {
         AuthUser owner = AuthInterceptor.current(http);
@@ -102,6 +113,7 @@ public class AuthController {
     }
 
     @Operation(summary = "Sign an account out everywhere (owner)")
+    @Access(Rule.OWNER)
     @PostMapping(value = "/users/{id}/sign-out", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> signOut(@PathVariable String id) {
         auth.signOutEverywhere(id);

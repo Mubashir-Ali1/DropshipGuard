@@ -4,6 +4,8 @@ import org.example.bean.response.OrdersDashboardView.BuyerRow;
 import org.example.bean.response.OrdersDashboardView.Buyers;
 import org.example.bean.response.OrdersDashboardView.GoalView;
 import org.example.bean.response.OrdersDashboardView.MonthView;
+import org.example.config.access.HiddenFieldsModule;
+import org.example.config.access.Perm;
 import org.example.entity.OrderGoal;
 import org.example.entity.SalesOrder;
 
@@ -121,6 +123,11 @@ public final class OrdersGoalCalc {
         if (g == null || (g.getMonthlyProfitTarget() == null && g.getMonthlyOrdersTarget() == null)) {
             return v;
         }
+        // A team member who can't see profit follows the orders target only (none: no goal for them).
+        boolean profitHidden = HiddenFieldsModule.hiddenFromCaller(Perm.SEE_PROFIT);
+        if (profitHidden && g.getMonthlyOrdersTarget() == null) {
+            return v;
+        }
         v.setSet(true);
         v.setUpdatedDate(g.getUpdatedDate());
         v.setOrdersTarget(g.getMonthlyOrdersTarget());
@@ -129,7 +136,7 @@ public final class OrdersGoalCalc {
         }
         BigDecimal target = g.getMonthlyProfitTarget();
         BigDecimal elapsedShare = BigDecimal.valueOf(m.getDaysElapsed()).divide(BigDecimal.valueOf(m.getDaysInMonth()), 6, RoundingMode.HALF_UP);
-        if (target != null && target.signum() > 0) {
+        if (target != null && target.signum() > 0 && !profitHidden) {
             v.setProfitTarget(target.setScale(2, RoundingMode.HALF_UP));
             v.setProfitPct(OrdersDashboardCalc.pct(m.getProfitSoFar(), target));
             v.setExpectedByNow(OrdersDashboardCalc.money(target.multiply(elapsedShare)));

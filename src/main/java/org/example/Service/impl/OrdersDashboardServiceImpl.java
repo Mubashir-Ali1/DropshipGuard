@@ -14,6 +14,9 @@ import org.example.bean.response.OrdersDashboardView.Attention;
 import org.example.bean.response.OrdersDashboardView.ItemRow;
 import org.example.bean.response.OrdersOverviewView;
 import org.example.common.BusinessException;
+import org.example.config.access.HiddenAttentionAdvice;
+import org.example.config.access.HiddenFieldsModule;
+import org.example.config.access.Perm;
 import org.example.common.CommonView;
 import org.example.entity.Client;
 import org.example.entity.OrderGoal;
@@ -200,7 +203,7 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
     // ================================================================ all clients
 
     @Override
-    public CommonView getOverview(String zone, String userId, LocalDate fromParam, LocalDate toParam) {
+    public CommonView getOverview(String zone, String userId, LocalDate fromParam, LocalDate toParam, java.util.Set<String> onlyClientIds) {
         if (StringUtils.isNullOrEmpty(userId)) {
             throw BusinessException.badRequest("userId is required");
         }
@@ -214,7 +217,8 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
         o.setPreviousFrom(o.getPreviousTo().minusDays(o.getDays() - 1));
         o.setGeneratedAt(LocalDateTime.now());
 
-        List<Client> clients = clientRepository.findByUserId(userId);
+        List<Client> clients = clientRepository.findByUserId(userId).stream()
+                .filter(c -> onlyClientIds == null || onlyClientIds.contains(c.getId())).toList();
         Map<String, OrderGoal> goals = clients.isEmpty() ? Map.of()
                 : goalRepository.findByClientIdIn(clients.stream().map(Client::getId).toList()).stream()
                   .collect(Collectors.toMap(OrderGoal::getClientId, Function.identity(), (a, b) -> a));
@@ -276,7 +280,9 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
             r.setGoalPct(v.getGoal().getProfitPct() != null ? v.getGoal().getProfitPct() : v.getGoal().getOrdersPct());
             r.setGoalStatus(v.getGoal().getStatus());
         }
-        List<Attention> todo = v.getAttention().stream().filter(a -> !"ok".equals(a.getTone())).toList();
+        // Only the alerts the caller may see (a team member's role can hide the money ones).
+        List<Attention> todo = v.getAttention().stream()
+                .filter(a -> !"ok".equals(a.getTone()) && !HiddenAttentionAdvice.hiddenFromCaller(a.getKey())).toList();
         r.setAlerts(todo.size());
         todo.stream().filter(a -> "danger".equals(a.getTone())).findFirst()
                 .or(() -> todo.stream().findFirst())
@@ -317,6 +323,13 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
         Client c = requireClient(clientId);
         if (req == null || (req.getMonthlyProfitTarget() == null && req.getMonthlyOrdersTarget() == null)) {
             throw BusinessException.badRequest("Enter a monthly profit target, an orders target, or both");
+        }
+        if (HiddenFieldsModule.hiddenFromCaller(Perm.SEE_PROFIT)) {
+            // A team member who can't see profit sets the orders target; the profit target stays as it was.
+            req.setMonthlyProfitTarget(goalRepository.findByClientId(c.getId()).map(OrderGoal::getMonthlyProfitTarget).orElse(null));
+            if (req.getMonthlyProfitTarget() == null && req.getMonthlyOrdersTarget() == null) {
+                throw BusinessException.badRequest("Enter a monthly orders target");
+            }
         }
         BigDecimal profit = req.getMonthlyProfitTarget();
         if (profit != null) {

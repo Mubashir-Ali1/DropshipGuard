@@ -1,5 +1,9 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Needs;
+import org.example.config.access.Perm;
+import org.example.config.access.Access.Kind;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import org.example.Service.pricetracker.PriceTrackerMath;
@@ -27,6 +31,8 @@ import java.util.TreeSet;
 @RestController
 @CrossOrigin(origins = "*")
 @RequestMapping(URIs.BASE + "/dropship/price-tracker")
+@Access(id = Kind.TRACKER)
+@Needs(Perm.PRICE_TRACKER)
 public class PriceTrackerController {
 
     private final PriceTrackerService service;

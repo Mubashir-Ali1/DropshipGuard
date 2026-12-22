@@ -1,5 +1,8 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Needs;
+import org.example.config.access.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +30,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @CrossOrigin(origins = "*")
 @RequestMapping(URIs.BASE + "/dropship")
+@Access
 public class DropshipController {
 
     private final SupplierProductService productService;
@@ -54,6 +58,7 @@ public class DropshipController {
                     + "back to the default with a warning. "
                     + "clientId + itemNumber (optional) make sure the eBay item isn't a stock item. "
                     + "fresh=true asks AliExpress again (at most once every 2 minutes per product).")
+    @Needs({Perm.DROP_ADD, Perm.DROP_EDIT, Perm.DROP_PRODUCTS, Perm.PRICE_TRACKER})
     @GetMapping(value = "/aliexpress/product", produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView lookup(@RequestParam(required = false) String ref,
                              @RequestParam(required = false) String country,
@@ -103,6 +108,7 @@ public class DropshipController {
 
     @Operation(summary = "Is this eBay item a stock item?",
             description = "sourcingType = STOCK when the item is in the client's stock list (never checked against AliExpress), otherwise null.")
+    @Needs({Perm.DROP_ADD, Perm.DROP_EDIT, Perm.DROP_PRODUCTS})
     @GetMapping(value = "/sourcing-check", produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView sourcingCheck(@RequestParam(required = false) String clientId, @RequestParam(required = false) String itemNumber) {
         SourcingGuard.Check c = sourcingGuard.check(clientId, itemNumber);

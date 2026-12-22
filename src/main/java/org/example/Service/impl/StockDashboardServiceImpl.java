@@ -125,7 +125,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
     // ================================================================ phase 3: all clients
 
     @Override
-    public CommonView getOverview(String zone, String userId, LocalDate fromParam, LocalDate toParam) {
+    public CommonView getOverview(String zone, String userId, LocalDate fromParam, LocalDate toParam, java.util.Set<String> onlyClientIds) {
         if (StringUtils.isNullOrEmpty(userId)) {
             throw BusinessException.badRequest("userId is required");
         }
@@ -139,7 +139,8 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         o.setGeneratedAt(LocalDateTime.now());
 
         ZoneId zoneId = zoneOf(zone);
-        List<Client> clients = clientRepository.findByUserId(userId);
+        List<Client> clients = clientRepository.findByUserId(userId).stream()
+                .filter(c -> onlyClientIds == null || onlyClientIds.contains(c.getId())).toList();
         Map<String, org.example.bean.response.ClientsOverviewView.CurrencyTotal> totals = new LinkedHashMap<>();
         for (Client c : clients) {
             org.example.bean.response.ClientsOverviewView.ClientHealth h = new org.example.bean.response.ClientsOverviewView.ClientHealth();

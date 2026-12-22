@@ -6,6 +6,8 @@ import org.springframework.data.mongodb.core.mapping.Field;
 import org.springframework.data.mongodb.core.mapping.FieldType;
 
 import java.math.BigDecimal;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** One item on a purchase order. On receipt it becomes one stock batch of that item. */
 @Data
@@ -20,6 +22,7 @@ public class PurchaseOrderLine {
     private Integer qtyOrdered;
     /** Cost of one unit, in the order's currency. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal unitCost;
 
     // ── filled when the order is received ──

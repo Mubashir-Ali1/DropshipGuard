@@ -245,11 +245,17 @@ public final class DashboardMath {
      * Grades: HEALTHY (80+), ATTENTION (60-79), AT_RISK (below 60), NOT_STARTED (no stock items and no dropshipping
      * yet, no score). Revenue, profit, margin and loss orders cover stock and dropshipping together.
      */
+    /** Said instead of the profit reasons to a team member whose role hides profit. */
+    public static final String PROFIT_REASON_HIDDEN = "Profit needs a look (ask your VA)";
+
     public static Health health(HealthInput in) {
         if (in.itemCount() <= 0 && !in.hasDropshipping()) {
             return new Health(null, "NOT_STARTED", List.of("No stock items or dropshipping orders yet"));
         }
         List<Map.Entry<Integer, String>> hits = new ArrayList<>();
+        // The score is the same for everyone; a team member who can't see profit isn't told how the profit looks.
+        boolean profitHidden = org.example.config.access.HiddenFieldsModule.hiddenFromCaller(org.example.config.access.Perm.SEE_PROFIT);
+        java.util.function.UnaryOperator<String> profitReason = s -> profitHidden ? PROFIT_REASON_HIDDEN : s;
         BigDecimal revenue = in.revenue() == null ? BigDecimal.ZERO : in.revenue();
         BigDecimal stock = in.stockValue() == null ? BigDecimal.ZERO : in.stockValue();
 
@@ -276,19 +282,19 @@ public final class DashboardMath {
         } else if (in.margin() != null) {
             double m = in.margin().doubleValue();
             if (m < 0) {
-                hits.add(Map.entry(20, "Losing money overall"));
+                hits.add(Map.entry(20, profitReason.apply("Losing money overall")));
             } else if (m < 10) {
-                hits.add(Map.entry(10, "Thin margin (" + Math.round(m) + "%)"));
+                hits.add(Map.entry(10, profitReason.apply("Thin margin (" + Math.round(m) + "%)")));
             } else if (m < 20) {
-                hits.add(Map.entry(5, "Margin below 20%"));
+                hits.add(Map.entry(5, profitReason.apply("Margin below 20%")));
             }
         }
         if (in.lossOrders() > 0 && (in.margin() == null || in.margin().signum() >= 0)) {
-            hits.add(Map.entry(5, in.lossOrders() + " order(s) sold at a loss"));
+            hits.add(Map.entry(5, profitReason.apply(in.lossOrders() + " order(s) sold at a loss")));
         }
         BigDecimal change = changePct(in.profit(), in.previousProfit());
         if (change != null && change.compareTo(BigDecimal.valueOf(-20)) <= 0) {
-            hits.add(Map.entry(10, "Profit down " + change.abs().setScale(0, RoundingMode.HALF_UP) + "% vs the previous period"));
+            hits.add(Map.entry(10, profitReason.apply("Profit down " + change.abs().setScale(0, RoundingMode.HALF_UP) + "% vs the previous period")));
         }
 
         int score = 100 - hits.stream().mapToInt(Map.Entry::getKey).sum();
@@ -296,7 +302,7 @@ public final class DashboardMath {
         String grade = score >= HEALTHY_FROM ? "HEALTHY" : score >= ATTENTION_FROM ? "ATTENTION" : "AT_RISK";
         List<String> reasons = hits.stream()
                 .sorted(Map.Entry.<Integer, String>comparingByKey().reversed())
-                .map(Map.Entry::getValue).limit(4).toList();
+                .map(Map.Entry::getValue).distinct().limit(4).toList();
         if (reasons.isEmpty()) {
             reasons = List.of("Selling well with no problems found");
         }

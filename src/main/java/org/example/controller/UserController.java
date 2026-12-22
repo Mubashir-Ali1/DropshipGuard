@@ -1,5 +1,7 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Access.Rule;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.example.Service.UserService;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @CrossOrigin(origins = "*")
 @RequiredArgsConstructor
+@Access(Rule.OWNER)
 public class UserController {
 
     private final UserService userService;

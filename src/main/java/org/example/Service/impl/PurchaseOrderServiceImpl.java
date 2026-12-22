@@ -4,6 +4,9 @@ import lombok.RequiredArgsConstructor;
 import org.example.Service.PurchaseOrderService;
 import org.example.Service.stock.ShippingSplitter;
 import org.example.Service.stock.StockLedger;
+import org.example.Service.team.ActivityService;
+import org.example.Service.team.TrashService;
+import org.example.entity.TrashItem;
 import org.example.Util.StringUtils;
 import org.example.bean.requests.PurchaseOrderReqParam;
 import org.example.bean.requests.PurchaseOrderStatusReqParam;
@@ -58,6 +61,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     private final StockLedger stockLedger;
     private final TransactionRunner tx;
     private final org.example.Service.stock.StockPaybackService paybackService;
+    private final TrashService trash;
+    private final ActivityService activity;
 
     // ================================================================ create
 
@@ -93,6 +98,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             }
             return poRepository.save(po);
         });
+        activity.record(saved.getClientId(), ActivityService.PURCHASES, "ADDED", "Added purchase " + saved.getCode()
+                + supplierPart(saved) + (initial == PurchaseOrderStatus.RECEIVED ? " (received)" : ""), saved.getId());
         PurchaseOrderView view = toView(saved);
         String message = initial == PurchaseOrderStatus.RECEIVED
                 ? receiptMessage(view)
@@ -130,8 +137,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     public CommonView update(String zone, String id, PurchaseOrderReqParam req) {
         boolean[] corrected = {false};
+        java.util.concurrent.atomic.AtomicReference<Map<String, String>> before = new java.util.concurrent.atomic.AtomicReference<>();
         PurchaseOrder saved = tx.run(() -> {
             PurchaseOrder po = require(id);
+            before.set(snapshot(po));
             Client client = clientRepository.findById(po.getClientId())
                     .orElseThrow(() -> BusinessException.notFound("Client not found"));
             switch (po.getStatus()) {
@@ -158,6 +167,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             po.setUpdatedDate(LocalDateTime.now());
             return poRepository.save(po);
         });
+        var changes = ActivityService.diff(before.get(), snapshot(saved));
+        if (!changes.isEmpty()) {
+            activity.record(saved.getClientId(), ActivityService.PURCHASES, "CHANGED", "Changed purchase " + saved.getCode(), changes, saved.getId());
+        }
         PurchaseOrderView view = toView(saved);
         String message;
         if (corrected[0]) {
@@ -197,6 +210,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             po.setUpdatedDate(LocalDateTime.now());
             return poRepository.save(po);
         });
+        activity.record(saved.getClientId(), ActivityService.PURCHASES, "STATUS", "Purchase " + saved.getCode() + " is now " + next.getLabel().toLowerCase(),
+                saved.getId());
         String message = switch (next) {
             case IN_TRANSIT -> saved.getCode() + " marked as shipped. Its units are on the way.";
             case CANCELLED -> saved.getCode() + " cancelled. Nothing was added to stock.";
@@ -252,6 +267,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             po.setUpdatedDate(LocalDateTime.now());
             return poRepository.save(po);
         });
+        activity.record(saved.getClientId(), ActivityService.PURCHASES, "RECEIVED", "Received purchase " + saved.getCode(), saved.getId());
         PurchaseOrderView view = toView(saved);
         return new CommonView(200, receiptMessage(view), view);
     }
@@ -271,21 +287,144 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             po.setUpdatedDate(LocalDateTime.now());
             return poRepository.save(po);
         });
+        activity.record(saved.getClientId(), ActivityService.PURCHASES, "STATUS", "Undid the receipt of purchase " + saved.getCode(), saved.getId());
         return new CommonView(200, "Receive undone. " + saved.getCode() + " is in transit again and its units are incoming.",
                 toView(saved));
     }
 
     @Override
     public CommonView delete(String zone, String id) {
-        String code = tx.run(() -> {
+        PurchaseOrder gone = tx.run(() -> {
             PurchaseOrder po = require(id);
+            trash.put(TrashItem.PURCHASE, po.getClientId(), "Purchase " + po.getCode(), detail(po), po);
             if (po.getStatus() == PurchaseOrderStatus.RECEIVED) {
                 removeBatches(po, "delete it");
             }
             poRepository.delete(po);
-            return po.getCode();
+            return po;
         });
-        return new CommonView(200, "Purchase " + code + " deleted");
+        activity.record(gone.getClientId(), ActivityService.PURCHASES, "DELETED", "Deleted purchase " + gone.getCode()
+                + supplierPart(gone) + " (moved to Trash)", gone.getId());
+        return new CommonView(200, "Purchase " + gone.getCode() + " moved to the Trash (kept 30 days)");
+    }
+
+    @Override
+    public CommonView deleteMany(String zone, String clientId, List<String> ids) {
+        if (clientId == null || clientId.isBlank()) {
+            throw BusinessException.badRequest("Pick a client first.");
+        }
+        Client client = clientRepository.findById(clientId.trim())
+                .orElseThrow(() -> BusinessException.notFound("This client doesn't exist any more. Pick another client."));
+        List<PurchaseOrder> gone = tx.run(() -> {
+            // Only this client's purchases; ones already deleted elsewhere are skipped.
+            List<PurchaseOrder> found = new ArrayList<>();
+            poRepository.findAllById(ids).forEach(po -> {
+                if (client.getId().equals(po.getClientId())) {
+                    found.add(po);
+                }
+            });
+            // Check them all first, so one that sold stock stops the whole batch before anything changes.
+            for (PurchaseOrder po : found) {
+                if (po.getStatus() != PurchaseOrderStatus.RECEIVED) {
+                    continue;
+                }
+                try {
+                    for (PurchaseOrderLine line : po.getLines()) {
+                        if (line.getBatchId() != null) {
+                            batchRepository.findById(line.getBatchId()).ifPresent(b -> ensureUnsold(b, line, "delete it"));
+                        }
+                    }
+                } catch (BusinessException e) {
+                    throw new BusinessException(e.getCode(), "Purchase " + po.getCode() + ": " + e.getMessage() + " Nothing was deleted.");
+                }
+            }
+            for (PurchaseOrder po : found) {
+                trash.put(TrashItem.PURCHASE, po.getClientId(), "Purchase " + po.getCode(), detail(po), po);
+                if (po.getStatus() == PurchaseOrderStatus.RECEIVED) {
+                    removeBatches(po, "delete it");
+                }
+                poRepository.delete(po);
+            }
+            return found;
+        });
+        for (PurchaseOrder po : gone) {
+            activity.record(po.getClientId(), ActivityService.PURCHASES, "DELETED", "Deleted purchase " + po.getCode()
+                    + supplierPart(po) + " (moved to Trash)", po.getId());
+        }
+        int n = gone.size();
+        boolean anyReceived = gone.stream().anyMatch(po -> po.getStatus() == PurchaseOrderStatus.RECEIVED);
+        return new CommonView(200, n + " purchase" + (n == 1 ? "" : "s") + " moved to the Trash (kept 30 days)"
+                + (anyReceived ? ". The units of received ones were taken out of stock" : ""),
+                Map.of("purchasesDeleted", n));
+    }
+
+    @Override
+    public PurchaseOrder restoreFromTrash(PurchaseOrder po) {
+        PurchaseOrder back = tx.run(() -> {
+            Client client = po.getClientId() == null ? null : clientRepository.findById(po.getClientId()).orElse(null);
+            if (client == null) {
+                throw BusinessException.conflict("Its client was deleted, so it can't come back.");
+            }
+            if (po.getId() != null && poRepository.existsById(po.getId())) {
+                throw BusinessException.conflict("Purchase " + po.getCode() + " is already back.");
+            }
+            for (PurchaseOrderLine line : po.getLines()) {
+                if (line.getItemId() == null || !itemRepository.existsById(line.getItemId())) {
+                    throw BusinessException.conflict("\"" + line.getItemTitle() + "\" on " + po.getCode()
+                            + " was deleted from the items, so this purchase can't come back. Add it again.");
+                }
+                // The batches went when it was deleted: a received purchase makes new ones below.
+                line.setBatchId(null);
+                line.setBatchNumber(null);
+            }
+            if (po.getPoNumber() == null || poRepository.existsByClientIdAndPoNumber(client.getId(), po.getPoNumber())) {
+                int next = poRepository.findTopByClientIdOrderByPoNumberDesc(client.getId()).map(p -> p.getPoNumber() + 1).orElse(1);
+                po.setPoNumber(next);
+                po.setCode(String.format("PO-%04d", next));
+            }
+            po.setVersion(null);
+            po.setUpdatedDate(LocalDateTime.now());
+            po.getStatusHistory().add(new PurchaseStatusChange(po.getStatus(), LocalDateTime.now(), "Restored from the Trash"));
+            PurchaseOrder first = poRepository.save(po);
+            if (first.getStatus() == PurchaseOrderStatus.RECEIVED) {
+                reconcileStock(first, client);
+                return poRepository.save(first);
+            }
+            return first;
+        });
+        activity.record(back.getClientId(), ActivityService.PURCHASES, "RESTORED", "Restored purchase " + back.getCode() + " from the Trash", back.getId());
+        return back;
+    }
+
+    private static String supplierPart(PurchaseOrder po) {
+        return StringUtils.isNullOrEmpty(po.getSupplierName()) ? "" : " from " + po.getSupplierName();
+    }
+
+    private static String detail(PurchaseOrder po) {
+        int units = po.getLines().stream().mapToInt(l -> l.getQtyOrdered() == null ? 0 : l.getQtyOrdered()).sum();
+        return (StringUtils.isNullOrEmpty(po.getSupplierName()) ? "" : po.getSupplierName() + " · ")
+                + po.getLines().size() + " item" + (po.getLines().size() == 1 ? "" : "s") + " · " + units + " unit(s) · "
+                + (po.getStatus() == null ? "" : po.getStatus().getLabel());
+    }
+
+    /** The purchase's fields as the activity log shows them. */
+    static Map<String, String> snapshot(PurchaseOrder po) {
+        String cur = po.getCurrencyType();
+        String lines = po.getLines().stream()
+                .map(l -> l.getItemTitle() + " × " + (l.getQtyOrdered() == null ? 0 : l.getQtyOrdered())
+                        + (l.getUnitCost() == null ? "" : " @ " + ActivityService.money(l.getUnitCost(), cur))
+                        + (l.getQtyReceived() == null ? "" : " (received " + l.getQtyReceived() + ")"))
+                .collect(Collectors.joining("; "));
+        return ActivityService.fields(cur)
+                .text("Supplier", po.getSupplierName())
+                .text("Supplier ref", po.getSupplierRef())
+                .text("Order date", po.getOrderDate())
+                .text("Expected", po.getExpectedDate())
+                .text("Received", po.getReceivedDate())
+                .money("Shipping", po.getShippingCost())
+                .text("Items", lines)
+                .text("Notes", po.getNotes())
+                .map();
     }
 
     // ================================================================ stock

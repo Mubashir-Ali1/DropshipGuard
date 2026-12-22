@@ -15,6 +15,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * A purchase order plus its computed totals. Before receipt, shipping is previewed over the ordered
@@ -38,15 +40,20 @@ public class PurchaseOrderView {
     /** Units that arrived beyond what was ordered. */
     private int totalExtra;
     /** Units x unit cost, as ordered. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal goodsTotal;
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal shippingCost;
     /** Goods + shipping. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal grandTotal;
     /** Shipping carried by each unit. */
     private BigDecimal shippingPerUnit;
     /** Cost of the written-off damaged units (lost money). */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal damagedValue;
     /** Cost of the units that never arrived (worth claiming from the supplier). */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal shortValue;
     /** Expected date passed and the order has not arrived. */
     private boolean late;
@@ -57,23 +64,29 @@ public class PurchaseOrderView {
     private boolean canUndoReceive;
     private List<LineView> lines;
     /** Received purchases: money put in, money back from sales so far, payback and ROI. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private PaybackView payback;
 
     @Data
     @NoArgsConstructor
     public static class LineView {
         private PurchaseOrderLine line;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal lineTotal;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal shippingShare;
         /** Unit cost plus the unit's shipping share. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal landedUnitCost;
         private int qtyShort;
         private int qtyExtra;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal damagedValue;
         /** From the batch: units sold and still in stock. */
         private int qtySold;
         private int qtyRemaining;
         /** Received lines: this delivery's payback. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private PaybackView payback;
     }
 

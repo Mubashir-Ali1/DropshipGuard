@@ -8,6 +8,8 @@ import org.example.enums.ReorderStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** One item's reorder suggestion, with everything needed to explain it. */
 @Data
@@ -32,8 +34,10 @@ public class ReorderItemView {
     private BigDecimal dailyRate;
     private ReorderCalculator.Trend trend;
     /** Return on everything spent on this item's sales in the window, percent (null = no sales or nothing spent). */
+    @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
     private BigDecimal roi;
     /** Profit made on those sales (the client's formula). */
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal windowProfit;
     /** Some of those orders still have an estimated cost (units waiting for stock). */
     private boolean roiEstimated;
@@ -71,10 +75,13 @@ public class ReorderItemView {
     private int targetStock;
     private int suggestedQty;
     /** Last price per unit paid to the supplier (without shipping); used to pre-fill a purchase. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal lastUnitPrice;
     /** Last real cost per unit (with its share of shipping); used for the spend estimate. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal lastRealCost;
     /** suggestedQty x last real cost; null when the item has never been bought. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal estimatedCost;
 
     // ── supplier (for grouping and pre-filling a purchase) ──
