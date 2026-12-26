@@ -1,5 +1,8 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Needs;
+import org.example.config.access.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.example.Service.impl.ClientDetailService;
@@ -22,6 +25,7 @@ import java.time.LocalDate;
 @RequestMapping(URIs.BASE + URIs.CLIENT)
 @CrossOrigin(origins = "*")
 @RequiredArgsConstructor
+@Access
 public class ClientDetailController {
 
     private final ClientDetailService detailService;
@@ -30,6 +34,7 @@ public class ClientDetailController {
             description = "One client for one period, stock and dropshipping together: totals and the split, health score, chart, "
                     + "what needs attention, best and loss-making products, latest orders and insights. "
                     + "Dates are inclusive (yyyy-MM-dd); default is the last 15 days; at most a year.")
+    @Needs({Perm.DROP_VIEW, Perm.STOCK_VIEW})
     @GetMapping(value = "/detail", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonView> detail(
             @RequestHeader(required = false) String zone, @RequestParam String clientId,

@@ -5,6 +5,8 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Stock overview for one client. */
 @Data
@@ -14,6 +16,7 @@ public class StockSummaryView {
     private String currency;
     private int itemCount;
     private int totalQtyRemaining;
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal totalStockValue;
     private int lowStockItems;
     private int outOfStockItems;

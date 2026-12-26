@@ -3,6 +3,11 @@ package org.example.Service.impl;
 import lombok.RequiredArgsConstructor;
 import org.example.Service.SalesOrderService;
 import org.example.Service.profit.ProfitCalculator;
+import org.example.Service.team.ActivityService;
+import org.example.Service.team.TrashService;
+import org.example.config.access.OrderLimits;
+import org.example.entity.ActivityEntry;
+import org.example.entity.TrashItem;
 import org.example.Service.stock.StockLedger;
 import org.example.Util.StringUtils;
 import org.example.Util.TrackingNumber;
@@ -32,10 +37,12 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 @RequiredArgsConstructor
@@ -48,6 +55,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final ProfitCalculator profitCalculator;
     private final MongoTemplate mongoTemplate;
     private final TransactionRunner tx;
+    private final TrashService trash;
+    private final ActivityService activity;
 
     @Override
     public CommonView createOrder(String zone, AddOrderReqParam req) {
@@ -61,6 +70,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             validateAmounts(req);
             validateText(req);
             validateDate(req.getOrderDate());
+            OrderLimits.check(null, (req.getOrderDate() != null ? req.getOrderDate() : LocalDateTime.now()).toLocalDate(), "add");
             validateCurrency(req.getCurrencyType(), item, client);
             if (StringUtils.isNullOrEmpty(req.getEbayOrderNumber()) || req.getEbayOrderNumber().isBlank()) {
                 throw BusinessException.badRequest("Enter the eBay order number");
@@ -95,6 +105,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             stockLedger.allocate(order, item, client);
             return orderRepository.save(order);
         });
+        activity.record(saved.getClientId(), ActivityService.STOCK, "ADDED",
+                "Added order " + saved.getEbayOrderNumber() + " (" + saved.getItemTitle() + ")", saved.getId());
         String message = saved.getShortageQty() > 0
                 ? "Order saved. Only " + saved.allocatedQty() + " of " + saved.getQuantity()
                   + " unit(s) were in stock; " + saved.getShortageQty()
@@ -134,12 +146,15 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     public CommonView updateOrder(String zone, String orderId, AddOrderReqParam req) {
+        AtomicReference<Map<String, String>> before = new AtomicReference<>();
         SalesOrder saved = tx.run(() -> {
             if (req == null) {
                 throw BusinessException.badRequest("Order details are missing");
             }
             req.setEbayOrderNumber(StringUtils.cleanOrderNumber(req.getEbayOrderNumber()));
             SalesOrder order = requireOrder(orderId);
+            OrderLimits.check(order.getCreatedBy(), dayOf(order), "change");
+            before.set(snapshot(order));
             Client client = requireClient(order.getClientId());
             if (!order.isActive()) {
                 // Closed orders keep their numbers; only the note can still change.
@@ -182,6 +197,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             copyEditableFields(req, order, client);
             if (req.getOrderDate() != null) {
                 order.setOrderDate(req.getOrderDate());
+                OrderLimits.check(order.getCreatedBy(), dayOf(order), "change");
             }
 
             if (itemChanged || !Objects.equals(req.getQuantity(), order.getQuantity())) {
@@ -200,6 +216,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             order.setUpdatedDate(LocalDateTime.now());
             return orderRepository.save(order);
         });
+        var changes = ActivityService.diff(before.get(), snapshot(saved));
+        if (!changes.isEmpty()) {
+            activity.record(saved.getClientId(), ActivityService.STOCK, "CHANGED", "Changed order " + saved.getEbayOrderNumber(), changes, saved.getId());
+        }
         String message;
         if (!saved.isActive()) {
             message = "Note saved. A " + saved.getStatus().getLabel().toLowerCase() + " order can't change otherwise.";
@@ -216,12 +236,15 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (req == null || req.getStatus() == null) {
             throw BusinessException.badRequest("Choose the new status");
         }
+        AtomicReference<OrderStatus> was = new AtomicReference<>();
         SalesOrder saved = tx.run(() -> {
             SalesOrder order = requireOrder(orderId);
             OrderStatus next = req.getStatus();
             if (order.getStatus() == next) {
                 throw BusinessException.badRequest("The order is already " + next.getLabel().toLowerCase());
             }
+            OrderLimits.check(order.getCreatedBy(), dayOf(order), "change");
+            was.set(order.getStatus());
             if (!order.getStatus().canTransitionTo(next)) {
                 String why = order.getStatus().isTerminal()
                         ? "it is already " + order.getStatus().getLabel().toLowerCase()
@@ -269,6 +292,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
             return orderRepository.save(order);
         });
+        activity.record(saved.getClientId(), ActivityService.STOCK, "STATUS",
+                "Order " + saved.getEbayOrderNumber() + " is now " + saved.getStatus().getLabel().toLowerCase(),
+                List.of(new ActivityEntry.Change("Status", was.get() == null ? null : was.get().getLabel(), saved.getStatus().getLabel())), saved.getId());
         String message;
         if (saved.getStatus() == OrderStatus.REFUNDED) {
             message = refundMessage(saved, false);
@@ -296,6 +322,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         boolean[] corrected = {false};
         SalesOrder saved = tx.run(() -> {
             SalesOrder order = requireOrder(orderId);
+            OrderLimits.check(order.getCreatedBy(), dayOf(order), "change");
             if (order.getStatus() == OrderStatus.CANCELLED) {
                 throw BusinessException.badRequest("This order was cancelled, so the buyer was never charged. There's nothing to refund.");
             }
@@ -306,6 +333,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             corrected[0] = order.getRefund() != null;
             return applyRefund(order, req);
         });
+        activity.record(saved.getClientId(), ActivityService.STOCK, "REFUND",
+                (corrected[0] ? "Changed the refund of order " : "Recorded a refund on order ") + saved.getEbayOrderNumber(), saved.getId());
         return new CommonView(200, refundMessage(saved, corrected[0]), saved);
     }
 
@@ -313,6 +342,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public CommonView removeRefund(String zone, String orderId) {
         SalesOrder saved = tx.run(() -> {
             SalesOrder order = requireOrder(orderId);
+            OrderLimits.check(order.getCreatedBy(), dayOf(order), "change");
             if (order.getRefund() == null) {
                 throw BusinessException.badRequest("This order has no refund to remove.");
             }
@@ -326,6 +356,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             profitCalculator.apply(order, requireClient(order.getClientId()), stockLedger.estimatedUnitCost(order.getItemId()));
             return orderRepository.save(order);
         });
+        activity.record(saved.getClientId(), ActivityService.STOCK, "REFUND", "Removed the refund of order " + saved.getEbayOrderNumber(), saved.getId());
         return new CommonView(200, "Refund removed. The order's profit is back to the full sale.", saved);
     }
 
@@ -600,8 +631,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     public CommonView deleteOrder(String zone, String orderId) {
-        tx.run(() -> {
+        SalesOrder gone = tx.run(() -> {
             SalesOrder order = requireOrder(orderId);
+            OrderLimits.check(order.getCreatedBy(), dayOf(order), "delete");
+            trash.put(TrashItem.STOCK_ORDER, order.getClientId(), "Order " + order.getEbayOrderNumber(), detail(order), order);
             boolean wasActive = order.isActive();
             if (wasActive) {
                 stockLedger.release(order);
@@ -611,9 +644,115 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 itemRepository.findById(order.getItemId()).ifPresent(item ->
                         stockLedger.fillBackorders(item, clientRepository.findById(order.getClientId()).orElse(null)));
             }
-            return null;
+            return order;
         });
-        return new CommonView(200, "Order deleted. Any stock it held is back in stock");
+        activity.record(gone.getClientId(), ActivityService.STOCK, "DELETED", "Deleted order " + gone.getEbayOrderNumber() + " (moved to Trash)", gone.getId());
+        return new CommonView(200, "Order moved to the Trash (kept 30 days). Any stock it held is back in stock");
+    }
+
+    @Override
+    public CommonView deleteOrders(String zone, String clientId, List<String> orderIds) {
+        if (clientId == null || clientId.isBlank()) {
+            throw BusinessException.badRequest("Pick a client first.");
+        }
+        Client client = clientRepository.findById(clientId.trim())
+                .orElseThrow(() -> BusinessException.notFound("This client doesn't exist any more. Pick another client."));
+        List<SalesOrder> gone = tx.run(() -> {
+            // Only this client's orders; ones already deleted elsewhere are skipped.
+            List<SalesOrder> found = new ArrayList<>();
+            orderRepository.findAllById(orderIds).forEach(o -> {
+                if (client.getId().equals(o.getClientId())) {
+                    found.add(o);
+                }
+            });
+            for (SalesOrder o : found) {
+                try {
+                    OrderLimits.check(o.getCreatedBy(), dayOf(o), "delete");
+                } catch (BusinessException e) {
+                    throw new BusinessException(e.getCode(), "Order " + o.getEbayOrderNumber() + ": " + e.getMessage() + " Nothing was deleted.");
+                }
+            }
+            java.util.Set<String> released = new java.util.LinkedHashSet<>();
+            for (SalesOrder o : found) {
+                trash.put(TrashItem.STOCK_ORDER, o.getClientId(), "Order " + o.getEbayOrderNumber(), detail(o), o);
+                if (o.isActive()) {
+                    stockLedger.release(o);
+                    released.add(o.getItemId());
+                }
+                orderRepository.delete(o);
+            }
+            // The stock that came back goes to orders still waiting for it, once all the ticked ones are gone.
+            for (String itemId : released) {
+                itemRepository.findById(itemId).ifPresent(item -> stockLedger.fillBackorders(item, client));
+            }
+            return found;
+        });
+        for (SalesOrder o : gone) {
+            activity.record(o.getClientId(), ActivityService.STOCK, "DELETED", "Deleted order " + o.getEbayOrderNumber() + " (moved to Trash)", o.getId());
+        }
+        int n = gone.size();
+        return new CommonView(200, n + " order" + (n == 1 ? "" : "s") + " moved to the Trash (kept 30 days). Any stock they held is back in stock",
+                java.util.Map.of("ordersDeleted", n));
+    }
+
+    @Override
+    public SalesOrder restoreFromTrash(SalesOrder o) {
+        SalesOrder back = tx.run(() -> {
+            Client client = o.getClientId() == null ? null : clientRepository.findById(o.getClientId()).orElse(null);
+            if (client == null) {
+                throw BusinessException.conflict("Its client was deleted, so it can't come back.");
+            }
+            Item item = o.getItemId() == null ? null : itemRepository.findById(o.getItemId()).orElse(null);
+            if (item == null) {
+                throw BusinessException.conflict("The item of order " + o.getEbayOrderNumber() + " (" + o.getItemTitle()
+                        + ") was deleted, so the order can't come back. Add it again.");
+            }
+            if (o.getId() != null && orderRepository.existsById(o.getId())) {
+                throw BusinessException.conflict("Order " + o.getEbayOrderNumber() + " is already back in the orders.");
+            }
+            if (orderRepository.existsByClientIdAndEbayOrderNumberAndItemId(client.getId(), o.getEbayOrderNumber(), item.getId())) {
+                throw BusinessException.conflict("Order " + o.getEbayOrderNumber() + " was added again after it was deleted. "
+                        + "Delete the new one first if you want this one back.");
+            }
+            o.setVersion(null);
+            o.setUpdatedDate(LocalDateTime.now());
+            if (o.isActive()) {
+                // Its stock went back when it was deleted: take it again (oldest batches first).
+                o.setAllocations(new java.util.ArrayList<>());
+                stockLedger.allocate(o, item, client);
+            }
+            o.getStatusHistory().add(new OrderStatusChange(o.getStatus(), LocalDateTime.now(), "Restored from the Trash"));
+            return orderRepository.save(o);
+        });
+        activity.record(back.getClientId(), ActivityService.STOCK, "RESTORED", "Restored order " + back.getEbayOrderNumber() + " from the Trash", back.getId());
+        return back;
+    }
+
+    private static java.time.LocalDate dayOf(SalesOrder o) {
+        return o.getOrderDate() == null ? null : o.getOrderDate().toLocalDate();
+    }
+
+    /** The order's fields as the activity log shows them. */
+    static Map<String, String> snapshot(SalesOrder o) {
+        return ActivityService.fields(o.getCurrencyType())
+                .text("Date", dayOf(o))
+                .text("Order number", o.getEbayOrderNumber())
+                .text("Item", o.getItemTitle())
+                .text("Quantity", o.getQuantity())
+                .money("Sale price", o.getSalePrice())
+                .money("eBay fees", o.getEbayFees())
+                .money("Shipping cost", o.getShippingCost())
+                .money("Other charges", o.getOtherCharges())
+                .text("Buyer", o.getBuyerName())
+                .text("Tracking", o.getTrackingNumber())
+                .text("Status", o.getStatus() == null ? null : o.getStatus().getLabel())
+                .text("Notes", o.getNotes())
+                .map();
+    }
+
+    private static String detail(SalesOrder o) {
+        return (dayOf(o) == null ? "" : dayOf(o) + " · ") + o.getItemTitle() + " · " + nzInt(o.getQuantity()) + " unit(s) · sold for "
+                + ActivityService.money(nz(o.getSalePrice()), o.getCurrencyType());
     }
 
     @Override

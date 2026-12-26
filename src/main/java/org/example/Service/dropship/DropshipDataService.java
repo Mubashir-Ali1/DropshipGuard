@@ -1,7 +1,14 @@
 package org.example.Service.dropship;
 
 import org.example.Service.aliexpress.AliExpressRefParser;
+import org.example.Service.team.ActivityService;
+import org.example.Service.team.TrashService;
+import org.example.config.access.OrderLimits;
+import org.example.entity.Client;
+import org.example.entity.TrashItem;
 import org.example.common.BusinessException;
+import org.example.config.access.HiddenFieldsModule;
+import org.example.config.access.Perm;
 import org.example.Util.TrackingNumber;
 import org.example.entity.DropshipOrder;
 import org.example.entity.DropshipProduct;
@@ -68,11 +75,16 @@ public class DropshipDataService {
     private final ClientRepository clients;
     private final ItemRepository items;
     private final MongoTemplate mongo;
+    private final TrashService trash;
+    private final ActivityService activity;
 
-    public DropshipDataService(ClientRepository clients, ItemRepository items, MongoTemplate mongo) {
+    public DropshipDataService(ClientRepository clients, ItemRepository items, MongoTemplate mongo,
+                               TrashService trash, ActivityService activity) {
         this.clients = clients;
         this.items = items;
         this.mongo = mongo;
+        this.trash = trash;
+        this.activity = activity;
     }
 
     // ================================================================ views and inputs
@@ -152,6 +164,7 @@ public class DropshipDataService {
         DropshipOrder o = new DropshipOrder();
         o.setClientId(cid);
         applyOrderFields(o, in, cid, null);
+        OrderLimits.check(null, OrderLimits.dayOf(o.getDate()), "add");
 
         DropshipProduct product;
         boolean created = false;
@@ -169,12 +182,19 @@ public class DropshipDataService {
             product = mongo.insert(product, PRODUCTS);
         }
         copyProduct(o, product);
+        if (costsHidden()) {
+            // A team member who can't see costs doesn't type one: the product's last unit cost is used,
+            // or none (the order then shows up as missing its cost for the VA).
+            o.setProductCost(product.getLastUnitCost() == null ? null
+                    : product.getLastUnitCost().multiply(BigDecimal.valueOf(o.getQuantity())).setScale(2, RoundingMode.HALF_UP));
+        }
         o.setCreatedAt(now);
         o.setCreatedBy(userId);
         o.setUpdatedAt(now);
         o.setUpdatedBy(userId);
         o = mongo.insert(o, ORDERS);
-        product = rememberUnitCost(product, in.unitCost(), userId);
+        product = rememberUnitCost(product, costsHidden() ? null : in.unitCost(), userId);
+        activity.record(cid, ActivityService.DROPSHIP, "ADDED", "Added order " + o.getOrderNumber() + " (" + o.getItemTitle() + ")", o.getId());
         return new OrderSaved(o, product, created);
     }
 
@@ -185,16 +205,24 @@ public class DropshipDataService {
         }
         DropshipOrder o = findOrder(cid, orderId);
         checkRevision(in.revision(), o.getRevision(), "order");
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
+        String cur = currencyOf(cid);
+        Map<String, String> before = snapshot(o, cur);
         DropshipProduct product = findProduct(cid, in.itemId() == null || in.itemId().isBlank() ? o.getItemId() : in.itemId());
         if ("stock".equals(product.getSourcingType()) && !product.getId().equals(o.getItemId())) {
             throw BusinessException.badRequest("\"" + product.getTitle() + "\" is a stock item. Record it on the Stock orders page.");
         }
         applyOrderFields(o, in, cid, o.getId());
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
         copyProduct(o, product);
         o.setUpdatedAt(Instant.now());
         o.setUpdatedBy(userId);
         o = save(o, ORDERS, "order");
-        product = rememberUnitCost(product, in.unitCost(), userId);
+        product = rememberUnitCost(product, costsHidden() ? null : in.unitCost(), userId);
+        var changes = ActivityService.diff(before, snapshot(o, cur));
+        if (!changes.isEmpty()) {
+            activity.record(cid, ActivityService.DROPSHIP, "CHANGED", "Changed order " + o.getOrderNumber(), changes, o.getId());
+        }
         return new OrderSaved(o, product, false);
     }
 
@@ -205,7 +233,10 @@ public class DropshipDataService {
         if (s.equals(o.getStatus())) {
             return o;
         }
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
         checkStatusChange(o, s);
+        activity.record(cid, ActivityService.DROPSHIP, "STATUS", "Order " + o.getOrderNumber() + " is now " + s,
+                List.of(new org.example.entity.ActivityEntry.Change("Status", o.getStatus(), s)), o.getId());
         o.setStatus(s);
         o.setUpdatedAt(Instant.now());
         o.setUpdatedBy(userId);
@@ -225,11 +256,132 @@ public class DropshipDataService {
     public Deleted deleteOrder(String clientId, String orderId) {
         String cid = requireClient(clientId);
         DropshipOrder o = findOrder(cid, orderId);
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "delete");
+        trash.put(TrashItem.DROP_ORDER, cid, "Order " + o.getOrderNumber(), orderDetail(o, currencyOf(cid)), o);
         mongo.remove(new Query(Criteria.where("_id").is(o.getId()).and("clientId").is(cid)), ORDERS);
+        activity.record(cid, ActivityService.DROPSHIP, "DELETED", "Deleted order " + o.getOrderNumber() + " (moved to Trash)", o.getId());
         return new Deleted(o.getId(), 1);
     }
 
+    /**
+     * Deletes several orders of a client at once (the row checkboxes), each to the Trash like a single delete.
+     * Every order is checked first (the role's limits), so either all of them go or none. Orders already deleted
+     * elsewhere are skipped.
+     */
+    public Deleted deleteOrders(String clientId, List<String> orderIds) {
+        String cid = requireClient(clientId);
+        List<DropshipOrder> found = mongo.find(new Query(Criteria.where("_id").in(orderIds).and("clientId").is(cid)), DropshipOrder.class, ORDERS);
+        for (DropshipOrder o : found) {
+            try {
+                OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "delete");
+            } catch (BusinessException e) {
+                throw new BusinessException(e.getCode(), "Order " + o.getOrderNumber() + ": " + e.getMessage() + " Nothing was deleted.");
+            }
+        }
+        String currency = currencyOf(cid);
+        for (DropshipOrder o : found) {
+            trash.put(TrashItem.DROP_ORDER, cid, "Order " + o.getOrderNumber(), orderDetail(o, currency), o);
+            mongo.remove(new Query(Criteria.where("_id").is(o.getId()).and("clientId").is(cid)), ORDERS);
+            activity.record(cid, ActivityService.DROPSHIP, "DELETED", "Deleted order " + o.getOrderNumber() + " (moved to Trash)", o.getId());
+        }
+        return new Deleted(null, found.size());
+    }
+
+    /** Puts an order from the Trash back. Refused when its order number was added again meanwhile. */
+    public DropshipOrder restoreOrder(DropshipOrder o) {
+        String cid = requireRestoreClient(o.getClientId());
+        if (o.getId() != null && mongo.exists(new Query(Criteria.where("_id").is(o.getId())), ORDERS)) {
+            throw BusinessException.conflict("Order " + o.getOrderNumber() + " is already back in the orders.");
+        }
+        if (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())), ORDERS)) {
+            throw BusinessException.conflict("Order " + o.getOrderNumber() + " was added again after it was deleted. "
+                    + "Delete the new one first if you want this one back.");
+        }
+        if (o.getItemId() == null || !mongo.exists(new Query(Criteria.where("_id").is(o.getItemId()).and("clientId").is(cid)), PRODUCTS)) {
+            throw BusinessException.conflict("The product of order " + o.getOrderNumber() + " (" + o.getItemTitle()
+                    + ") was deleted. Restore the product from the Trash first, or add the order again.");
+        }
+        o.setRevision(null);
+        o.setUpdatedAt(Instant.now());
+        DropshipOrder back = mongo.insert(o, ORDERS);
+        activity.record(cid, ActivityService.DROPSHIP, "RESTORED", "Restored order " + o.getOrderNumber() + " from the Trash", back.getId());
+        return back;
+    }
+
+    /** Puts a deleted product back with its orders. Orders whose number was added again meanwhile stay out. */
+    public int restoreProduct(TrashItem.ProductBundle b) {
+        DropshipProduct p = b.getProduct();
+        String cid = requireRestoreClient(p.getClientId());
+        if (mongo.exists(new Query(Criteria.where("_id").is(p.getId())), PRODUCTS)) {
+            throw BusinessException.conflict("\"" + p.getTitle() + "\" is already back in the products.");
+        }
+        DropshipProduct same = mongo.findOne(new Query(Criteria.where("clientId").is(cid).and("titleKey").is(p.getTitleKey())), DropshipProduct.class, PRODUCTS);
+        if (same != null) {
+            throw BusinessException.conflict("A product named \"" + p.getTitle() + "\" was added again after this one was deleted. "
+                    + "Rename or delete it first if you want this one back.");
+        }
+        p.setRevision(null);
+        mongo.insert(p, PRODUCTS);
+        int back = 0;
+        for (DropshipOrder o : b.getOrders()) {
+            boolean taken = (o.getId() != null && mongo.exists(new Query(Criteria.where("_id").is(o.getId())), ORDERS))
+                    || (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())), ORDERS));
+            if (!taken) {
+                o.setRevision(null);
+                mongo.insert(o, ORDERS);
+                back++;
+            }
+        }
+        activity.record(cid, ActivityService.DROPSHIP, "RESTORED", "Restored product \"" + p.getTitle() + "\" and " + back
+                + " order" + (back == 1 ? "" : "s") + " from the Trash", p.getId());
+        return back;
+    }
+
+    private String requireRestoreClient(String clientId) {
+        if (clientId == null || !clients.existsById(clientId)) {
+            throw BusinessException.conflict("Its client was deleted, so it can't come back.");
+        }
+        return clientId;
+    }
+
+    private String currencyOf(String cid) {
+        return clients.findById(cid).map(Client::getClientCurrency).orElse(null);
+    }
+
+    /** The order's fields as the activity log shows them. */
+    static Map<String, String> snapshot(DropshipOrder o, String cur) {
+        return ActivityService.fields(cur)
+                .text("Date", o.getDate() == null ? null : OrderLimits.dayOf(o.getDate()))
+                .text("Order number", o.getOrderNumber())
+                .text("Product", o.getItemTitle())
+                .money("Sale price", o.getItemPrice())
+                .text("Quantity", o.getQuantity())
+                .money("Buyer shipping", o.getShippingCharged())
+                .money("Shipping cost", o.getShippingCost())
+                .money("eBay fees", o.getEbayFees())
+                .money("Other charges", o.getOtherCharges())
+                .money("Item cost", o.getProductCost())
+                .text("Buyer", o.getBuyer())
+                .text("Tracking", o.getTrackingNumber())
+                .text("Country", o.getCountry())
+                .text("Status", o.getStatus())
+                .text("Notes", o.getNotes())
+                .map();
+    }
+
+    private static String orderDetail(DropshipOrder o, String cur) {
+        String day = o.getDate() == null ? "" : OrderLimits.dayOf(o.getDate()) + " · ";
+        return day + nz(o.getItemTitle()) + " · " + (o.getQuantity() == null ? 1 : o.getQuantity()) + " × "
+                + ActivityService.money(nzMoney(o.getItemPrice()), cur);
+    }
+
+    /** The caller is a team member whose role hides costs: what they send can't change (or clear) a cost. */
+    private static boolean costsHidden() {
+        return HiddenFieldsModule.hiddenFromCaller(Perm.DROP_COSTS);
+    }
+
     private void applyOrderFields(DropshipOrder o, OrderInput in, String cid, String selfId) {
+        Integer oldQty = o.getQuantity();
         String no = cleanOrderNumber(in.orderNumber());
         if (no.isEmpty()) {
             throw BusinessException.badRequest("Enter the eBay order number.");
@@ -285,9 +437,18 @@ public class DropshipDataService {
         o.setShippingCost(money(in.shippingCost(), "Shipping cost"));
         o.setEbayFees(money(in.ebayFees(), "The eBay fee"));
         o.setOtherCharges(money(in.otherCharges(), "Other charges"));
-        BigDecimal cost = in.productCost() != null ? in.productCost()
-                : in.unitCost() == null ? null : in.unitCost().multiply(BigDecimal.valueOf(qty));
-        o.setProductCost(money(cost, "The item cost"));
+        if (costsHidden()) {
+            // Keep the saved cost (they never saw it); a new quantity changes it in proportion.
+            BigDecimal kept = o.getProductCost();
+            if (kept != null && oldQty != null && oldQty > 0 && oldQty != qty.intValue()) {
+                kept = kept.multiply(BigDecimal.valueOf(qty)).divide(BigDecimal.valueOf(oldQty), 2, RoundingMode.HALF_UP);
+            }
+            o.setProductCost(kept);
+        } else {
+            BigDecimal cost = in.productCost() != null ? in.productCost()
+                    : in.unitCost() == null ? null : in.unitCost().multiply(BigDecimal.valueOf(qty));
+            o.setProductCost(money(cost, "The item cost"));
+        }
         o.setBuyer(buyer);
         // Left out (older pages): keep the saved one. A new order starts with none.
         if (in.trackingNumber() != null || o.getTrackingNumber() == null) {
@@ -315,6 +476,10 @@ public class DropshipDataService {
         }
         DropshipOrder o = findOrder(cid, orderId);
         checkRevision(in.revision(), o.getRevision(), "order");
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
+        if (costsHidden()) {
+            in = keepClaim(in, o.getSupplierClaim());
+        }
         if (DropshipProfitMath.CANCELLED.equals(o.getStatus())) {
             throw BusinessException.badRequest("This order was cancelled, so the buyer was never charged. There's nothing to refund.");
         }
@@ -417,13 +582,31 @@ public class DropshipDataService {
         o.setSupplierClaim(c);
         o.setUpdatedAt(now);
         o.setUpdatedBy(userId);
-        return save(o, ORDERS, "order");
+        DropshipOrder saved = save(o, ORDERS, "order");
+        activity.record(cid, ActivityService.DROPSHIP, "REFUND", "Saved the refund / supplier claim of order " + o.getOrderNumber(), o.getId());
+        return saved;
+    }
+
+    /**
+     * A supplier claim is money for the item cost: a team member who can't see costs neither sees nor changes it.
+     * What they send for it is replaced by the claim already saved (none stays none).
+     */
+    static RefundInput keepClaim(RefundInput in, SupplierClaim saved) {
+        return new RefundInput(in.type(), in.amount(), in.reason(), in.itemReturned(), in.returnTrackingNumber(), in.returnShippingCost(),
+                in.ebayFeeCredit(), in.refundDate(), in.note(),
+                saved == null ? null : saved.getStatus(), saved == null ? null : saved.getAmount(),
+                saved == null ? null : saved.getDate(), saved == null ? null : saved.getNote(), in.revision());
     }
 
     /** Removes the refund and the supplier claim. A full refund's order goes back to the status it had before. */
     public DropshipOrder removeRefund(String clientId, String orderId, String userId) {
         String cid = requireClient(clientId);
         DropshipOrder o = findOrder(cid, orderId);
+        OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
+        boolean keepClaim = costsHidden() && o.getSupplierClaim() != null;
+        if (keepClaim && o.getRefund() == null) {
+            throw BusinessException.badRequest("This order has no refund to remove.");
+        }
         if (o.getRefund() == null && o.getSupplierClaim() == null) {
             throw BusinessException.badRequest("This order has no refund or supplier claim to remove.");
         }
@@ -433,10 +616,15 @@ public class DropshipDataService {
         }
         o.setStatusBeforeRefund(null);
         o.setRefund(null);
-        o.setSupplierClaim(null);
+        if (!keepClaim) {
+            o.setSupplierClaim(null);
+        }
         o.setUpdatedAt(Instant.now());
         o.setUpdatedBy(userId);
-        return save(o, ORDERS, "order");
+        DropshipOrder saved = save(o, ORDERS, "order");
+        activity.record(cid, ActivityService.DROPSHIP, "REFUND", "Removed the refund" + (keepClaim ? "" : " / supplier claim")
+                + " of order " + o.getOrderNumber(), o.getId());
+        return saved;
     }
 
     /** A status change that would contradict the refund recorded on the order is refused, with what to do instead. */
@@ -594,9 +782,25 @@ public class DropshipDataService {
     public Deleted deleteProduct(String clientId, String productId) {
         String cid = requireClient(clientId);
         DropshipProduct p = findProduct(cid, productId);
+        List<DropshipOrder> its = mongo.find(new Query(Criteria.where("clientId").is(cid).and("itemId").is(p.getId())), DropshipOrder.class, ORDERS);
+        try {
+            for (DropshipOrder o : its) {
+                OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "delete");
+            }
+        } catch (BusinessException e) {
+            throw BusinessException.forbidden("Deleting \"" + p.getTitle() + "\" deletes its " + its.size()
+                    + " orders too, and your role can't delete some of them. Ask your VA.");
+        }
+        TrashItem.ProductBundle bundle = new TrashItem.ProductBundle();
+        bundle.setProduct(p);
+        bundle.setOrders(its);
+        trash.put(TrashItem.DROP_PRODUCT, cid, "Product " + p.getTitle(),
+                its.size() + " order" + (its.size() == 1 ? "" : "s") + " with it", bundle);
         long n = mongo.remove(new Query(Criteria.where("clientId").is(cid).and("itemId").is(p.getId())), ORDERS).getDeletedCount();
         mongo.remove(new Query(Criteria.where("clientId").is(cid).and("productId").is(p.getId())), READINGS);
         mongo.remove(new Query(Criteria.where("_id").is(p.getId()).and("clientId").is(cid)), PRODUCTS);
+        activity.record(cid, ActivityService.DROPSHIP, "DELETED", "Deleted product \"" + p.getTitle() + "\" and its " + n
+                + " order" + (n == 1 ? "" : "s") + " (moved to Trash)", p.getId());
         return new Deleted(p.getId(), (int) n);
     }
 

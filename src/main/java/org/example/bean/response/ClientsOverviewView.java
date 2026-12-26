@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Every client of a user side by side for one period, with a health score each. */
 @Data
@@ -51,31 +53,45 @@ public class ClientsOverviewView {
         private boolean hasDropshipping;
         /** Stock and dropshipping together for the period (orders: cancelled dropshipping orders not counted). */
         private BigDecimal sales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         private BigDecimal salesChangePct;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitChangePct;
         private int orders;
         /** The split behind the totals. */
         private int stockOrders;
         private BigDecimal stockSales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal stockProfit;
         private int dropshipOrders;
         private BigDecimal dropshipSales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal dropshipProfit;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal stockValue;
         private int orderNow;
         private int latePurchases;
         private int waitingUnits;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal slowStockValue;
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal leaks;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private int profitSharePct;
         /** profit x share when profit is positive. */
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal vaShare;
         /** ROI: all costs (eBay fees included), profit ÷ costs, the client's part (profit − your share) ÷ costs, and their target. */
+        @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal roiCost;
+        @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal clientProfit;
+        @OnlyWith({Perm.SEE_AGREEMENT, Perm.SEE_COSTS})
         private BigDecimal clientRoi;
         private int roiTarget = 25;
     }
@@ -87,8 +103,11 @@ public class ClientsOverviewView {
         private String currency;
         private int clients;
         private BigDecimal sales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal stockValue;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal vaShare;
     }
 }

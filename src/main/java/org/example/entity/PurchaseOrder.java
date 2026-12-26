@@ -15,6 +15,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * One order placed with a supplier, covering one or more items, with a single shipping cost.
@@ -49,6 +51,7 @@ public class PurchaseOrder {
     private String currencyType;
     /** Shipping for the whole order. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal shippingCost;
     private PurchaseOrderStatus status;
     private List<PurchaseStatusChange> statusHistory = new ArrayList<>();

@@ -39,6 +39,7 @@ public class ItemServiceImpl implements ItemService {
     private final StockService stockService;
     private final TransactionRunner tx;
     private final org.example.Service.stock.StockPaybackService paybackService;
+    private final org.example.Service.team.ActivityService activity;
 
     @Override
     public CommonView createItem(String zone, AddItemReqParam req) {
@@ -68,6 +69,8 @@ public class ItemServiceImpl implements ItemService {
             }
             return created;
         });
+        activity.record(saved.getClientId(), org.example.Service.team.ActivityService.ITEMS, "ADDED", "Added item " + saved.getItemTitle()
+                + " (" + saved.getItemNumber() + ")", saved.getId());
         return new CommonView(200, "Item created successfully", stockService.buildViews(List.of(saved)).get(0));
     }
 
@@ -99,18 +102,39 @@ public class ItemServiceImpl implements ItemService {
             throw BusinessException.conflict("This client already has an item with this item number");
         }
         String currency = item.getCurrencyType();
+        java.util.Map<String, String> before = snapshot(item);
         copyFields(req, item);
         if (StringUtils.isNullOrEmpty(item.getCurrencyType())) {
             item.setCurrencyType(currency);
         }
         item.setUpdatedDate(LocalDateTime.now());
         Item updated = itemRepository.save(item);
+        var changes = org.example.Service.team.ActivityService.diff(before, snapshot(updated));
+        if (!changes.isEmpty()) {
+            activity.record(updated.getClientId(), org.example.Service.team.ActivityService.ITEMS, "CHANGED", "Changed item " + updated.getItemTitle(),
+                    changes, updated.getId());
+        }
         return new CommonView(200, "Item updated successfully", stockService.buildViews(List.of(updated)).get(0));
+    }
+
+    /** The item's details as the activity log shows them. */
+    static java.util.Map<String, String> snapshot(Item i) {
+        return org.example.Service.team.ActivityService.fields(i.getCurrencyType())
+                .text("Title", i.getItemTitle())
+                .text("Item number", i.getItemNumber())
+                .money("Selling price", i.getSellingPrice())
+                .text("Low stock alert at", i.getLowStockThreshold())
+                .text("Supplier", i.getSupplierName())
+                .text("Supplier email", i.getSupplierEmail())
+                .text("Supplier phone", i.getSupplierPhone())
+                .text("Supplier link", i.getSupplierLink())
+                .text("Notes", i.getNotes())
+                .map();
     }
 
     @Override
     public CommonView deleteItem(String zone, String itemId) {
-        tx.run(() -> {
+        Item gone = tx.run(() -> {
             Item item = itemRepository.findById(itemId).orElseThrow(() -> BusinessException.notFound("Item not found"));
             if (orderRepository.existsByItemId(itemId)) {
                 throw BusinessException.conflict("This item has orders; it cannot be deleted");
@@ -121,8 +145,10 @@ public class ItemServiceImpl implements ItemService {
             batchRepository.deleteByItemId(itemId);
             alertRepository.deleteByItemId(itemId);
             itemRepository.delete(item);
-            return null;
+            return item;
         });
+        activity.record(gone.getClientId(), org.example.Service.team.ActivityService.ITEMS, "DELETED", "Deleted item " + gone.getItemTitle()
+                + " (" + gone.getItemNumber() + ")", gone.getId());
         return new CommonView(200, "Item deleted successfully");
     }
 

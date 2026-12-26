@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Reorder suggestions for every item of a client, with totals for the summary tiles. */
 @Data
@@ -37,6 +39,7 @@ public class ReorderReportView {
     /** True when the client has no sales at all in the window (explains an empty report). */
     private boolean noSalesInWindow;
     /** Estimated spend for everything to order now or soon, per currency. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private List<Money> estimatedSpend = new ArrayList<>();
     private List<ReorderItemView> items = new ArrayList<>();
 

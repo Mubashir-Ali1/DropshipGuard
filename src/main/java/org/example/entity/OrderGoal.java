@@ -11,6 +11,8 @@ import org.springframework.data.mongodb.core.mapping.FieldType;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** A client's monthly sales goal for stock orders (one per client), shown on the orders dashboard. */
 @Data
@@ -23,6 +25,7 @@ public class OrderGoal {
     private String clientId;
     /** Net profit to reach each calendar month. Null when only an orders goal is set. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal monthlyProfitTarget;
     /** Orders to reach each calendar month. Optional. */
     private Integer monthlyOrdersTarget;

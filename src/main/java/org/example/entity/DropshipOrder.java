@@ -11,6 +11,8 @@ import org.springframework.data.mongodb.core.mapping.FieldType;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * One dropshipping eBay order of a client. Field names match what the pages use (DailyOrder in
@@ -49,6 +51,7 @@ public class DropshipOrder {
     private BigDecimal otherCharges;
     /** Item cost for the whole order (unit cost × quantity). */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.DROP_COSTS)
     private BigDecimal productCost;
     private String buyer;
     /** Parcel tracking number, optional ("" when none). */
@@ -77,4 +80,12 @@ public class DropshipOrder {
     /** Goes up on every save; an edit made from an older revision is refused (changed on another computer). */
     @Version
     private Long revision;
+
+    /**
+     * Profit with the client's formula, worked out here only for team members who can't see costs (their page can't
+     * work it out without the item cost). Never saved.
+     */
+    @org.springframework.data.annotation.Transient
+    @OnlyWith(Perm.SEE_PROFIT)
+    private BigDecimal profit;
 }

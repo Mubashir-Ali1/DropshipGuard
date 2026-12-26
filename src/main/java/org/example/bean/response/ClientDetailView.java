@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * Everything about one client for one period, stock and dropshipping together (the client detail page).
@@ -19,13 +21,17 @@ import java.util.List;
 public class ClientDetailView {
     private String clientId;
     private String clientName;
+    @OnlyWith(Perm.CLIENT_CONTACT)
     private String email;
+    @OnlyWith(Perm.CLIENT_CONTACT)
     private String phone;
     private String country;
     private String city;
     private String currency;
     /** The VA's share of the profit, and the client's (they add up to 100). */
+    @OnlyWith(Perm.SEE_AGREEMENT)
     private int vaSharePct;
+    @OnlyWith(Perm.SEE_AGREEMENT)
     private int clientSharePct;
     private LocalDateTime clientSince;
 
@@ -45,20 +51,26 @@ public class ClientDetailView {
     /** Combined: units sold, average order value, the VA's share, profit per day and the 30-day pace. */
     private int units;
     private BigDecimal avgOrderValue;
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal avgProfitPerOrder;
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal profitPerDay;
+    @OnlyWith(Perm.SEE_PROFIT)
     private BigDecimal pace30Days;
+    @OnlyWith(Perm.SEE_AGREEMENT)
     private BigDecimal clientShare;
 
     private List<Point> series = new ArrayList<>();
     private List<AttentionItem> attention = new ArrayList<>();
     private List<Product> topProducts = new ArrayList<>();
+    @OnlyWith(Perm.SEE_PROFIT)
     private List<Product> lossProducts = new ArrayList<>();
     private List<RecentOrder> recentOrders = new ArrayList<>();
     private StockSide stockSide;
     private DropshipSide dropshipSide;
     private Insights insights = new Insights();
     /** The client's return on their money: period figures, money still in stock and the 12-month trend. */
+    @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
     private ClientRoi roi;
     private List<String> warnings = new ArrayList<>();
 
@@ -70,23 +82,32 @@ public class ClientDetailView {
         private int orders;
         private int units;
         private BigDecimal sales = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         private BigDecimal previousSales = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal previousProfit = BigDecimal.ZERO;
         private BigDecimal salesChangePct;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitChangePct;
+        @OnlyWith(Perm.SEE_PROFIT)
         private int lossOrders;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal lossAmount = BigDecimal.ZERO;
         private int refunded;
         private int cancelled;
         /** Some stock costs are estimates (units sold before the stock arrived). */
         private boolean profitEstimated;
         /** Share of the combined profit / sales, percent (null when the total is 0 or negative). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitSharePct;
         private BigDecimal salesSharePct;
         /** All costs the profit formula counted (eBay fees included), and profit ÷ those costs in percent. */
+        @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal roiCost = BigDecimal.ZERO;
+        @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
     }
 
@@ -98,17 +119,26 @@ public class ClientDetailView {
     @NoArgsConstructor
     public static class ClientRoi {
         private int target;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private int vaSharePct;
         /** The period: all costs, the profit, ROI on it, the VA's share, what the client keeps and their ROI. */
+        @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal moneyIn = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
+        @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal vaShare = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal clientProfit = BigDecimal.ZERO;
+        @OnlyWith({Perm.SEE_AGREEMENT, Perm.SEE_COSTS})
         private BigDecimal clientRoi;
         /** The same for the period before, to compare. */
+        @OnlyWith({Perm.SEE_AGREEMENT, Perm.SEE_COSTS})
         private BigDecimal previousClientRoi;
         /** Client ROI change in points (null when either side has no costs). */
+        @OnlyWith({Perm.SEE_AGREEMENT, Perm.SEE_COSTS})
         private BigDecimal clientRoiChange;
         /** Some stock costs are estimates (sold before the stock arrived). */
         private boolean estimated;
@@ -116,15 +146,19 @@ public class ClientDetailView {
         /** Stock money still out today, not the period. */
         private boolean hasStock;
         /** What the client's deliveries still have to bring back, the unsold units at cost, and how many deliveries. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal stockToRecover = BigDecimal.ZERO;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal stockOnShelf = BigDecimal.ZERO;
         private int openDeliveries;
         /** Deliveries that won't pay back at today's prices, and about how much won't come back. */
         private int wontPayBack;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal shortfall = BigDecimal.ZERO;
         /** Deliveries with nothing sold yet. */
         private int noSales;
         /** Paid for, not arrived yet. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal onTheWay = BigDecimal.ZERO;
         /** Deliveries paid back in the period and their average days. */
         private int paidBackInPeriod;
@@ -140,10 +174,15 @@ public class ClientDetailView {
         /** First day of the month. */
         private LocalDate month;
         private int orders;
+        @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal cost = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_AGREEMENT)
         private BigDecimal clientProfit = BigDecimal.ZERO;
+        @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
+        @OnlyWith({Perm.SEE_AGREEMENT, Perm.SEE_COSTS})
         private BigDecimal clientRoi;
         /** The month isn't over yet (it ends after the period). */
         private boolean partial;
@@ -157,9 +196,11 @@ public class ClientDetailView {
         private LocalDate start;
         private LocalDate end;
         private BigDecimal stockSales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal stockProfit;
         private int stockOrders;
         private BigDecimal dropshipSales;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal dropshipProfit;
         private int dropshipOrders;
     }
@@ -176,6 +217,7 @@ public class ClientDetailView {
         private String title;
         private String detail;
         private int count;
+        @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal amount;
         /** Page that fixes it, and its tab (may be null). */
         private String route;
@@ -192,9 +234,12 @@ public class ClientDetailView {
         private int orders;
         private int units;
         private BigDecimal sales = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         /** Share of the client's total profit, percent (only for profitable products when total profit is positive). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profitSharePct;
     }
 
@@ -208,6 +253,7 @@ public class ClientDetailView {
         private String title;
         private int quantity;
         private BigDecimal sale;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit;
         private String status;
         /** good, warn, info, violet, danger, muted */
@@ -219,15 +265,18 @@ public class ClientDetailView {
     @NoArgsConstructor
     public static class StockSide {
         private int items;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal stockValue;
         private int stockUnits;
         private int orderNow;
         private int orderSoon;
         private int openPurchases;
         private int latePurchases;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal cashOnTheWay;
         private int unitsOnTheWay;
         private int waitingUnits;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal slowStockValue;
         private Integer sellThrough;
         private Integer daysOfInventory;
@@ -258,12 +307,14 @@ public class ClientDetailView {
     @NoArgsConstructor
     public static class Insights {
         private LocalDate bestDay;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal bestDayProfit;
         private int bestDayOrders;
         /** MONDAY ... SUNDAY with the most orders (null with fewer than 5 orders). */
         private String busiestWeekday;
         private int busiestWeekdayOrders;
         private String topProduct;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal topProductSharePct;
         private int activeDays;
         private LocalDate lastOrderDate;

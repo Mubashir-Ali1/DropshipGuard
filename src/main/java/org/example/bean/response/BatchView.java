@@ -8,6 +8,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** A batch plus its computed values. */
 @Data
@@ -16,18 +18,23 @@ public class BatchView {
     private StockBatch batch;
     private int qtySold;
     /** Unit cost plus this unit's share of the batch's extra cost. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal landedUnitCost;
     /** Remaining units x landed unit cost. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal remainingValue;
     /** Total paid for the batch (units x unit cost + extra cost). */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal totalCost;
     /** True for the batch the next sale will take units from (oldest batch with stock). */
     private boolean sellingNow;
     /** Landed unit cost change versus the previous batch, in percent. Null for the first batch. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal costChangePct;
     /** Ordered units that never arrived (purchase-order batches only). */
     private int qtyShort;
     /** Money put in, money back from sales so far, payback and ROI (filled when an item's details are loaded). */
+    @OnlyWith(Perm.STOCK_COSTS)
     private PaybackView payback;
 
     public static BatchView of(StockBatch batch) {

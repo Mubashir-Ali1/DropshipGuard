@@ -8,6 +8,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Every client's stock orders at a glance (GET /order/overview). */
 @Data
@@ -38,21 +40,29 @@ public class OrdersOverviewView {
         private int units;
         private BigDecimal sales = BigDecimal.ZERO;
         private BigDecimal orderEarning = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal previousProfit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         private BigDecimal returnRate;
         private BigDecimal refunds = BigDecimal.ZERO;
         private int toShip;
         private int late;
         private int openReturns;
+        @OnlyWith(Perm.SEE_PROFIT)
         private int lossOrders;
-        /** % of the monthly profit goal reached this month; null with no goal. */
+        /**
+         * % of the monthly goal reached this month (profit, or orders for an orders-only goal and for team members
+         * who can't see profit); null with no goal.
+         */
         private BigDecimal goalPct;
         private String goalStatus;
         /** The most urgent thing to look at, in words. */
         private String topAlert;
         private int alerts;
+        @OnlyWith(Perm.SEE_PROFIT)
         private List<BigDecimal> spark = new ArrayList<>();
     }
 
@@ -63,7 +73,9 @@ public class OrdersOverviewView {
         private int clients;
         private int orders;
         private BigDecimal orderEarning = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal netProfit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal previousProfit = BigDecimal.ZERO;
     }
 }

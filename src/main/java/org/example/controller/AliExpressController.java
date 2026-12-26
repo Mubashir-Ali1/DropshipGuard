@@ -1,5 +1,7 @@
 package org.example.controller;
 
+import org.example.config.access.Access;
+import org.example.config.access.Access.Rule;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.example.Service.aliexpress.AliExpressOAuthService;
@@ -29,6 +31,7 @@ import java.time.ZoneOffset;
 @RestController
 @CrossOrigin(origins = "*")
 @RequiredArgsConstructor
+@Access(Rule.OWNER)
 public class AliExpressController {
 
     private final AliExpressTokenService tokenService;
@@ -105,6 +108,7 @@ public class AliExpressController {
     // ================================================================ public
 
     @Operation(summary = "Is AliExpress ready? (public, no secrets)")
+    @Access(Rule.PUBLIC)
     @GetMapping(value = URIs.BASE + "/aliexpress/status", produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonView publicStatus() {
         State s = tokenService.state();
@@ -119,6 +123,7 @@ public class AliExpressController {
     }
 
     @Operation(summary = "OAuth callback (AliExpress redirects here)")
+    @Access(Rule.PUBLIC)
     @GetMapping(value = {URIs.BASE + "/aliexpress/oauth/callback", "/gen-token"}, produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> callback(@RequestParam(required = false) String code,
                                            @RequestParam(required = false) String state,

@@ -13,5 +13,10 @@ public interface StockDashboardService {
     CommonView getDashboard(String zone, String clientId, LocalDate from, LocalDate to);
 
     /** All clients of a user side by side, with a 0-100 health score each. Same period rules as the dashboard. */
-    CommonView getOverview(String zone, String userId, LocalDate from, LocalDate to);
+    default CommonView getOverview(String zone, String userId, LocalDate from, LocalDate to) {
+        return getOverview(zone, userId, from, to, null);
+    }
+
+    /** Only the clients in {@code onlyClientIds} (null = all of the user's clients): a team member sees those they were given. */
+    CommonView getOverview(String zone, String userId, LocalDate from, LocalDate to, java.util.Set<String> onlyClientIds);
 }

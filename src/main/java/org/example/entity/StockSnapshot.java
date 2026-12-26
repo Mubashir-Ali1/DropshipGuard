@@ -10,6 +10,8 @@ import org.springframework.data.mongodb.core.mapping.FieldType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /**
  * A client's stock at the end of one day (units and value at real cost). Taken daily, so the dashboard can
@@ -27,6 +29,7 @@ public class StockSnapshot {
     private int units;
     /** Value of the units in stock at their real (landed) cost, in {@link #currency}. */
     @Field(targetType = FieldType.DECIMAL128)
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal value;
     private String currency;
     private LocalDateTime takenAt;

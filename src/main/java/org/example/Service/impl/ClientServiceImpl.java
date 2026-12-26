@@ -9,6 +9,8 @@ import org.example.Service.today.AddOrderDraftService;
 import org.example.Service.dropship.DropshipProfitFormulaService;
 import org.example.bean.requests.AddClientReqParam;
 import org.example.common.CommonView;
+import org.example.config.access.HiddenFieldsModule;
+import org.example.config.access.Perm;
 import org.example.entity.Client;
 import org.example.repository.ClientRepository;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,8 @@ public class ClientServiceImpl implements ClientService {
     private final DropshipDataService dropshipDataService;
     private final PreferencesService preferencesService;
     private final AddOrderDraftService addOrderDraftService;
+    private final org.springframework.data.mongodb.core.MongoTemplate mongo;
+    private final org.example.Service.team.ActivityService activity;
 
     @Override
     public CommonView createClient(String zone, AddClientReqParam req) {
@@ -57,6 +61,7 @@ public class ClientServiceImpl implements ClientService {
         client.setCreatedDate(LocalDateTime.now());
 
         Client saved = clientRepository.save(client);
+        activity.record(saved.getId(), org.example.Service.team.ActivityService.CLIENTS, "ADDED", "Added client " + saved.getClientName(), saved.getId());
         return new CommonView(200, "Client created successfully", saved);
     }
 
@@ -89,6 +94,20 @@ public class ClientServiceImpl implements ClientService {
         return new CommonView(200, "Clients fetched successfully", clients);
     }
 
+    /**
+     * A team member's role may hide the client's contact details or the profit share: their form comes back with
+     * those empty, which must not clear (or change) them.
+     */
+    static void keepHidden(Client client, AddClientReqParam req) {
+        if (HiddenFieldsModule.hiddenFromCaller(Perm.CLIENT_CONTACT)) {
+            req.setClientEmail(client.getClientEmail());
+            req.setClientPhone(client.getClientPhone());
+        }
+        if (HiddenFieldsModule.hiddenFromCaller(Perm.SEE_AGREEMENT)) {
+            req.setClientProfitShare(client.getClientProfitShare());
+        }
+    }
+
     @Override
     public CommonView updateClient(String zone, String clientId, AddClientReqParam req) {
         if (isNullOrEmpty(clientId) || req == null) {
@@ -99,6 +118,8 @@ public class ClientServiceImpl implements ClientService {
             return new CommonView(404, "This client no longer exists. It may have been deleted.");
         }
         Client client = existing.get();
+        java.util.Map<String, String> before = snapshot(client);
+        keepHidden(client, req);
 
         String name = clean(req.getClientName());
         String email = clean(req.getClientEmail());
@@ -156,7 +177,27 @@ public class ClientServiceImpl implements ClientService {
         }
 
         Client updated = clientRepository.save(client);
+        var changes = org.example.Service.team.ActivityService.diff(before, snapshot(updated));
+        if (!changes.isEmpty()) {
+            activity.record(updated.getId(), org.example.Service.team.ActivityService.CLIENTS, "CHANGED", "Changed client " + updated.getClientName(),
+                    changes, updated.getId());
+        }
         return new CommonView(200, "Client updated successfully", updated);
+    }
+
+    /** The client's details as the activity log shows them. */
+    static java.util.Map<String, String> snapshot(Client c) {
+        return org.example.Service.team.ActivityService.fields(c.getClientCurrency())
+                .text("Name", c.getClientName())
+                .text("Email", c.getClientEmail())
+                .text("Phone", c.getClientPhone())
+                .text("Country", c.getClientCountry())
+                .text("State", c.getClientState())
+                .text("City", c.getClientCity())
+                .text("Currency", c.getClientCurrency())
+                .text("Client's profit share", c.getClientProfitShare() + "%")
+                .text("ROI target", c.getRoiTarget() == null ? null : c.getRoiTarget() + "%")
+                .map();
     }
 
     private static final int MAX_NAME = 80;
@@ -176,12 +217,22 @@ public class ClientServiceImpl implements ClientService {
         if (!clientRepository.existsById(clientId)) {
             return new CommonView(404, "Client not found");
         }
+        String name = clientRepository.findById(clientId).map(Client::getClientName).orElse("");
+        activity.record(clientId, org.example.Service.team.ActivityService.CLIENTS, "DELETED", "Deleted client " + name, clientId);
         clientRepository.deleteById(clientId);
+        // Its deleted orders can't come back without it.
+        mongo.remove(org.springframework.data.mongodb.core.query.Query.query(
+                org.springframework.data.mongodb.core.query.Criteria.where("clientId").is(clientId)), org.example.entity.TrashItem.class);
         dropshipProfitFormulaService.deleteForClient(clientId);
         clientSheetService.deleteForClient(clientId);
         dropshipDataService.deleteForClient(clientId);
         preferencesService.deleteForClient(clientId);
         addOrderDraftService.deleteForClient(clientId);
+        // Team members who worked on it no longer list it.
+        mongo.updateMulti(org.springframework.data.mongodb.core.query.Query.query(
+                        org.springframework.data.mongodb.core.query.Criteria.where("clientIds").is(clientId)),
+                new org.springframework.data.mongodb.core.query.Update().pull("clientIds", clientId),
+                org.example.entity.Users.class);
         return new CommonView(200, "Client deleted successfully");
     }
 }

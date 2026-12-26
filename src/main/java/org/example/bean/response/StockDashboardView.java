@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.example.config.access.OnlyWith;
+import org.example.config.access.Perm;
 
 /** Everything the stock dashboard shows for one client and period. Amounts are in {@link #currency}. */
 @Data
@@ -17,6 +19,7 @@ public class StockDashboardView {
     private String clientId;
     private String clientName;
     /** The VA's share of profit for this client, percent: 100 minus the client's share (Client.clientProfitShare). */
+    @OnlyWith(Perm.SEE_AGREEMENT)
     private int profitSharePct;
     /** The client's ROI target, percent (Client.roiTarget, default 25). */
     private int roiTarget = 25;
@@ -38,17 +41,21 @@ public class StockDashboardView {
     private Kpis previous;
 
     // ── stock ──
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal stockValueNow;
     private int stockUnitsNow;
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal avgStockValue;
     /** SNAPSHOTS (exact daily records) or ESTIMATE (start and end of the period). */
     private String avgStockSource;
     private BigDecimal turnover;
     private Integer daysOfInventory;
+    @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
     private BigDecimal gmroi;
     private Integer sellThrough;
 
     // ── purchases ──
+    @OnlyWith(Perm.STOCK_COSTS)
     private BigDecimal cashOnTheWay;
     private int unitsOnTheWay;
     private int openPurchases;
@@ -74,10 +81,13 @@ public class StockDashboardView {
     private List<String> warnings = new ArrayList<>();
     private HealthMatrix matrix;
     private Runway runway;
+    @OnlyWith(Perm.STOCK_COSTS)
     private List<CostTrend> costTrends = new ArrayList<>();
     private SupplierScorecard suppliers;
+    @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
     private MoneyLeaks leaks;
     /** Money tied up in deliveries and how fast it comes back. */
+    @OnlyWith(Perm.STOCK_COSTS)
     private PaybackSummary payback;
 
     @Data
@@ -107,6 +117,7 @@ public class StockDashboardView {
         private String itemTitle;
         private String purchaseOrderId;
         private String purchaseOrderCode;
+        @OnlyWith(Perm.STOCK_COSTS)
         private PaybackView payback;
     }
 
@@ -118,6 +129,7 @@ public class StockDashboardView {
         private int minItems;
         /** Split lines: the median sales pace and median margin of the items that sold. */
         private BigDecimal paceSplit;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal marginSplit;
         private List<MatrixPoint> points = new ArrayList<>();
         private int stars;
@@ -137,10 +149,13 @@ public class StockDashboardView {
         private String itemNumber;
         /** Units sold per day in the period. */
         private BigDecimal pace;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         /** Return on everything spent, percent (null = nothing spent). */
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
         private BigDecimal revenue;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit;
         private int units;
         /** STAR (fast, high margin), VOLUME (fast, low margin), NICHE (slow, high margin), PROBLEM (slow, low margin). */
@@ -228,6 +243,7 @@ public class StockDashboardView {
         private int received;
         private int open;
         private int lateNow;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal spend = BigDecimal.ZERO;
         private int unitsOrdered;
         private int unitsArrived;
@@ -274,19 +290,25 @@ public class StockDashboardView {
     public static class Kpis {
         private BigDecimal revenue = BigDecimal.ZERO;
         /** Result of the client's profit formula, summed. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
         /** Revenue - cost of goods (used for GMROI). */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal grossProfit = BigDecimal.ZERO;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal cogs = BigDecimal.ZERO;
         /** profit / revenue, percent. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         private int orders;
         private int units;
         /** Some cost is still estimated (units waiting for stock). */
         private boolean profitEstimated;
         /** Everything the orders cost (revenue kept - profit): item cost, fees, shipping, extras. */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal roiCost = BigDecimal.ZERO;
         /** Return on investment: profit / roiCost, percent. Null when nothing was spent. */
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
     }
 
@@ -301,6 +323,7 @@ public class StockDashboardView {
         private String title;
         private String detail;
         private int count;
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal amount;
     }
 
@@ -311,6 +334,7 @@ public class StockDashboardView {
         private LocalDate start;
         private LocalDate end;
         private BigDecimal revenue;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit;
         private int units;
         private int orders;
@@ -325,12 +349,17 @@ public class StockDashboardView {
         private int units;
         private int orders;
         private BigDecimal revenue = BigDecimal.ZERO;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal cogs = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal margin;
         /** Everything this item's orders cost (revenue kept - profit). */
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal roiCost = BigDecimal.ZERO;
         /** profit / roiCost, percent. Null when nothing was spent. */
+        @OnlyWith({Perm.STOCK_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
         private String abc;
         private int stockNow;
@@ -344,6 +373,7 @@ public class StockDashboardView {
         private int minDays;
         private Integer maxDays;
         private int units;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal value;
         private int items;
     }
@@ -355,6 +385,7 @@ public class StockDashboardView {
         private String itemTitle;
         private String itemNumber;
         private int units;
+        @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal value;
         /** Age of the oldest unit still in stock. */
         private int oldestDays;
@@ -371,6 +402,7 @@ public class StockDashboardView {
         private int b;
         private int c;
         /** Share of profit made by the A items, percent. */
+        @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal aProfitShare;
         private List<String> aItemTitles = new ArrayList<>();
         /** itemId -> A/B/C for badges anywhere in the app. */
