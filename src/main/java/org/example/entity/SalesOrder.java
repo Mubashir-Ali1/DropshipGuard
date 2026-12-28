@@ -37,6 +37,11 @@ public class SalesOrder {
     private String itemNumber;
     private String itemTitle;
     private String ebayOrderNumber;
+    /** The listing's variation ("Blue, XL"), when the marketplace shows one. */
+    private String itemVariation;
+    /** Variation lower case, "" when none: client + order number + item + this is unique. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String variationKey;
     private String buyerName;
     /** Tracking number of the parcel sent to the buyer, optional. */
     private String trackingNumber;
@@ -53,6 +58,15 @@ public class SalesOrder {
     /** Anything else this order cost (packaging, promoted listing fee, VAT…), typed by the user. */
     @Field(targetType = FieldType.DECIMAL128)
     private BigDecimal otherCharges;
+    /** Promoted listing fees charged on this order (null on orders saved before the field existed = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal adFees;
+    /** VAT the client owes on this sale (from the client's VAT setting; null = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal vat;
+    /** Cancelled order: the costs that weren't recovered and that the user kept as a loss (null = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal cancelledLoss;
     private String currencyType;
 
     private OrderStatus status;
@@ -98,6 +112,8 @@ public class SalesOrder {
     private LocalDateTime returnRequestedAt;
 
     private String notes;
+    /** Saved from the order capture extension (null when typed in the app). */
+    private CaptureInfo capture;
     private LocalDateTime createdDate;
     /** Who added it (user id); missing on orders added before this was recorded. */
     private String createdBy;

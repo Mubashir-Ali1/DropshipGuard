@@ -300,6 +300,8 @@ public class DropshipProfitFormulaService {
         fixed.setProductCost(lost.isProductCost() && r.getDeduct().isProductCost());
         fixed.setShippingCost(lost.isShippingCost() && r.getDeduct().isShippingCost());
         fixed.setEbayFees(lost.isEbayFees() && r.getDeduct().isEbayFees());
+        fixed.setAdFees(lost.isAdFees() && r.getDeduct().isAdFees());
+        fixed.setVat(lost.isVat() && r.getDeduct().isVat());
         fixed.setOtherCharges(lost.isOtherCharges() && r.getDeduct().isOtherCharges());
         fixed.setExtraCosts(lost.isExtraCosts() && !clean.isEmpty());
         r.setRefundLosses(fixed);

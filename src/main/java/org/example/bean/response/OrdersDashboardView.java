@@ -277,7 +277,13 @@ public class OrdersDashboardView {
         private BigDecimal ebayFees = BigDecimal.ZERO;
         /** Seller's shipping labels, including return labels. */
         private BigDecimal shipping = BigDecimal.ZERO;
-        /** What eBay paid out: sales - fees - shipping - refunds. */
+        /** Promoted listing fees charged on the orders. */
+        private BigDecimal adFees = BigDecimal.ZERO;
+        /** VAT owed on the sales kept. */
+        private BigDecimal vat = BigDecimal.ZERO;
+        /** Kept on cancelled orders: labels not voided, fees not credited. Comes off the profit. */
+        private BigDecimal cancelledLoss = BigDecimal.ZERO;
+        /** What the marketplace paid out: sales - fees - ad fees - shipping - refunds. */
         private BigDecimal orderEarning = BigDecimal.ZERO;
         /** Cost of the units that were sold and not put back into stock. */
         @OnlyWith(Perm.STOCK_COSTS)
@@ -336,10 +342,13 @@ public class OrdersDashboardView {
     public static class Waterfall {
         private BigDecimal sales = BigDecimal.ZERO;
         private BigDecimal ebayFees = BigDecimal.ZERO;
+        private BigDecimal adFees = BigDecimal.ZERO;
         private BigDecimal shipping = BigDecimal.ZERO;
         private BigDecimal refunds = BigDecimal.ZERO;
         @OnlyWith(Perm.STOCK_COSTS)
         private BigDecimal itemCost = BigDecimal.ZERO;
+        private BigDecimal vat = BigDecimal.ZERO;
+        private BigDecimal cancelledLoss = BigDecimal.ZERO;
         /** Other charges + extra costs from the profit formula. */
         @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal otherCosts = BigDecimal.ZERO;

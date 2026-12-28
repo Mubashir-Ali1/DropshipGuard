@@ -28,6 +28,14 @@ public class AddOrderReqParam {
     private BigDecimal shippingCost;
     /** Anything else this order cost: packaging, promoted listing fee, VAT, payment fee… Optional, 0 when left out. */
     private BigDecimal otherCharges;
+    /** Promoted listing fees. Null on update = keep the saved figure (older pages don't send it); 0 on create. */
+    private BigDecimal adFees;
+    /** VAT on the sale. Null on update = keep; 0 on create. */
+    private BigDecimal vat;
+    /** Kept loss of a cancelled order. Null on update = keep; 0 on create. */
+    private BigDecimal cancelledLoss;
+    /** The listing's variation ("Blue, XL"), create only: the same listing can be in one order twice with different ones. */
+    private String itemVariation;
     /** Defaults to the client's currency. */
     private String currencyType;
     /** Defaults to now. */

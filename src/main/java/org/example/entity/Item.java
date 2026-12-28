@@ -31,6 +31,9 @@ public class Item {
     /** What one unit sells for on eBay (optional). Pre-fills new stock orders; never changes costs or past profit. */
     @org.springframework.data.mongodb.core.mapping.Field(targetType = org.springframework.data.mongodb.core.mapping.FieldType.DECIMAL128)
     private java.math.BigDecimal sellingPrice;
+    /** Postage the seller pays per order when it isn't bought on the marketplace (used when the page shows no label). */
+    @org.springframework.data.mongodb.core.mapping.Field(targetType = org.springframework.data.mongodb.core.mapping.FieldType.DECIMAL128)
+    private java.math.BigDecimal defaultPostage;
     private String supplierName;
     private String supplierEmail;
     private String supplierPhone;

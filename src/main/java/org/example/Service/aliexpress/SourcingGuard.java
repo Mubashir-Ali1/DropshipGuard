@@ -34,7 +34,7 @@ public class SourcingGuard {
             throw BusinessException.notFound("Client not found. It may have been deleted.");
         }
         if (itemNumber == null || itemNumber.isBlank()) {
-            return new Check(null, null, null, "No eBay item number given, so it can't be matched to your stock list.");
+            return new Check(null, null, null, "No item number given, so it can't be matched to your stock list.");
         }
         Optional<Item> stock = itemRepository.findByClientIdAndItemNumber(clientId.trim(), itemNumber.trim());
         return stock.map(i -> new Check(SourcingType.STOCK, i.getId(), i.getItemTitle(),

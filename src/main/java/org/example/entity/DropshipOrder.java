@@ -33,10 +33,18 @@ public class DropshipOrder {
     /** orderNumber without spaces, lower case: one order per number per client. */
     @JsonIgnore
     private String orderKey;
+    /**
+     * Which line of the order this is: the product id, plus the variation when the same listing is in the order twice.
+     * client + orderKey + lineKey is unique (an order with several items has one line per item).
+     */
+    @JsonIgnore
+    private String lineKey;
     /** The product's id. */
     private String itemId;
     private String itemNumber;
     private String itemTitle;
+    /** The listing's variation ("Blue, XL"), when the marketplace shows one. */
+    private String itemVariation;
     /** Per item. */
     @Field(targetType = FieldType.DECIMAL128)
     private BigDecimal itemPrice;
@@ -49,6 +57,17 @@ public class DropshipOrder {
     private BigDecimal ebayFees;
     @Field(targetType = FieldType.DECIMAL128)
     private BigDecimal otherCharges;
+    /** Promoted listing fees charged on this order (null on orders saved before the field existed = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal adFees;
+    /** VAT the client owes on this sale (from the client's VAT setting; null = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal vat;
+    /** Cancelled order: the costs that weren't recovered and that the user kept as a loss (null = 0). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal cancelledLoss;
+    /** The buyer opened a return (badge only: money doesn't change until a refund). Null = no open return. */
+    private Instant returnOpenAt;
     /** Item cost for the whole order (unit cost × quantity). */
     @Field(targetType = FieldType.DECIMAL128)
     @OnlyWith(Perm.DROP_COSTS)
@@ -73,6 +92,8 @@ public class DropshipOrder {
     private String supplierPhone;
     private String supplierLink;
     private String aliexpressUrl;
+    /** Saved from the order capture extension (null when typed in the app). */
+    private CaptureInfo capture;
     private Instant createdAt;
     private String createdBy;
     private Instant updatedAt;

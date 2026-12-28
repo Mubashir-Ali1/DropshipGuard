@@ -12,10 +12,11 @@ import java.util.List;
  *
  * <pre>
  * profit = item price × qty  [+ shipping the buyer paid]
- *          − item cost − shipping cost − eBay fee − other charges   (each one can be left out)
+ *          − item cost − shipping cost − marketplace fee − ad fees − VAT − other charges   (each one can be left out)
  *          − extra costs (% of sale, per order or per unit)
  * </pre>
- * Cancelled orders always count 0. Refunded orders bring in nothing and lose the costs ticked in {@link #refundLosses}.
+ * Cancelled orders count only their kept loss (a label not voided, fees not credited), as a negative profit.
+ * Refunded orders bring in nothing and lose the costs ticked in {@link #refundLosses}.
  * The same rules live in the frontend ({@code dropship-orders.model.ts}); both must stay in step.
  */
 @Data
@@ -41,6 +42,10 @@ public class DropshipProfitRules {
         private boolean productCost = true;
         private boolean shippingCost = true;
         private boolean ebayFees = true;
+        /** Promoted listing fees charged on the order. */
+        private boolean adFees = true;
+        /** VAT the seller owes on the sale (client's VAT setting). */
+        private boolean vat = true;
         private boolean otherCharges = true;
     }
 
@@ -51,6 +56,10 @@ public class DropshipProfitRules {
         private boolean shippingCost = true;
         /** eBay normally credits its final value fee when an order is refunded. */
         private boolean ebayFees = false;
+        /** The marketplace credits the ad fee when the sale is refunded. */
+        private boolean adFees = false;
+        /** No sale kept, no VAT owed. */
+        private boolean vat = false;
         private boolean otherCharges = true;
         private boolean extraCosts = false;
     }

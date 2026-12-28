@@ -147,7 +147,9 @@ public class ClientDetailService {
         StockDashboardServiceImpl.DropshipFigures figures = new StockDashboardServiceImpl.DropshipFigures(dropActive, drop.getOrders(),
                 drop.getSales(), drop.getProfit(), drop.getLossOrders(), drop.getPreviousSales(), drop.getPreviousProfit(),
                 drop.getRoiCost(), money(dropPrevCost));
-        StockDashboardServiceImpl.fillHealth(h, v != null ? v : emptyStock(), figures);
+        BigDecimal ads = ClientRoiCalc.adsCost(client.getMonthlyAdsCost(), from, to);
+        BigDecimal prevAds = ClientRoiCalc.adsCost(client.getMonthlyAdsCost(), d.getPreviousFrom(), d.getPreviousTo());
+        StockDashboardServiceImpl.fillHealth(h, v != null ? v : emptyStock(), figures, ads, prevAds);
         if (v == null) {
             h.getReasons().add("Stock figures missing");
         }
@@ -224,7 +226,7 @@ public class ClientDetailService {
         }
         d.setInsights(insights(stockOrders, dropNow, rules, zoneId, today, d));
         try {
-            d.setRoi(clientRoi(client, v, h, stock, drop, dropPrevCost, rules, currency, to, zoneId));
+            d.setRoi(clientRoi(client, v, h, stock, drop, dropPrevCost, rules, currency, from, to, zoneId, ads, prevAds));
         } catch (Exception ex) {
             LOG.warn("Client detail: ROI of client {} failed", client.getId(), ex);
             d.getWarnings().add("The return on the client's money couldn't be worked out right now. Try again in a moment.");
@@ -323,13 +325,16 @@ public class ClientDetailService {
      * the client keeps), stock money still out today (deliveries not paid back, on the way) and 12 months of ROI.
      */
     private ClientDetailView.ClientRoi clientRoi(Client client, StockDashboardView v, ClientsOverviewView.ClientHealth h, Part stock, Part drop,
-                                                 BigDecimal dropPrevCost, DropshipProfitRules rules, String currency, LocalDate to, ZoneId zone) {
+                                                 BigDecimal dropPrevCost, DropshipProfitRules rules, String currency, LocalDate from,
+                                                 LocalDate to, ZoneId zone, BigDecimal ads, BigDecimal prevAds) {
         ClientDetailView.ClientRoi r = new ClientDetailView.ClientRoi();
         int va = StockDashboardServiceImpl.vaSharePct(client);
         r.setTarget(client.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : client.getRoiTarget());
         r.setVaSharePct(va);
-        BigDecimal cost = money(nz(stock.getRoiCost()).add(nz(drop.getRoiCost())));
+        // h.getProfit() already has the monthly ads cost taken off; it is money the client put in too.
+        BigDecimal cost = money(nz(stock.getRoiCost()).add(nz(drop.getRoiCost())).add(nz(ads)));
         BigDecimal profit = money(nz(h.getProfit()));
+        r.setAdsCost(money(nz(ads)));
         r.setMoneyIn(cost);
         r.setProfit(profit);
         r.setRoi(ClientRoiCalc.roi(profit, cost));
@@ -338,8 +343,8 @@ public class ClientDetailService {
         r.setClientRoi(ClientRoiCalc.roi(r.getClientProfit(), cost));
         r.setEstimated(stock.isProfitEstimated());
 
-        BigDecimal prevProfit = nz(stock.getPreviousProfit()).add(nz(drop.getPreviousProfit()));
-        BigDecimal prevCost = (v == null ? BigDecimal.ZERO : nz(v.getPrevious().getRoiCost())).add(nz(dropPrevCost));
+        BigDecimal prevProfit = nz(stock.getPreviousProfit()).add(nz(drop.getPreviousProfit())).subtract(nz(prevAds));
+        BigDecimal prevCost = (v == null ? BigDecimal.ZERO : nz(v.getPrevious().getRoiCost())).add(nz(dropPrevCost)).add(nz(prevAds));
         r.setPreviousClientRoi(ClientRoiCalc.roi(ClientRoiCalc.clientProfit(prevProfit, va), prevCost));
         if (r.getClientRoi() != null && r.getPreviousClientRoi() != null) {
             r.setClientRoiChange(r.getClientRoi().subtract(r.getPreviousClientRoi()));
@@ -366,19 +371,26 @@ public class ClientDetailService {
         LocalDate start = ClientRoiCalc.trendStart(to);
         ClientRoiCalc.Months months = new ClientRoiCalc.Months();
         if (v != null) {
-            for (SalesOrder o : orderRepository.findInRange(client.getId(), start.atStartOfDay(), to.plusDays(1).atStartOfDay(), EnumSet.of(OrderStatus.CANCELLED))) {
+            // Cancelled orders too: their kept loss (0 for most) counts, like on the stock dashboard.
+            for (SalesOrder o : orderRepository.findInRange(client.getId(), start.atStartOfDay(), to.plusDays(1).atStartOfDay(), EnumSet.noneOf(OrderStatus.class))) {
                 String oc = StringUtils.isNullOrEmpty(o.getCurrencyType()) ? currency : o.getCurrencyType();
                 if (o.getOrderDate() == null || !currency.equalsIgnoreCase(oc)) {
                     continue;
                 }
                 months.add(o.getOrderDate().toLocalDate(), StockDashboardServiceImpl.profitOf(o), StockDashboardServiceImpl.roiCostOf(o),
-                        o.getStatus() != OrderStatus.REFUNDED, o.isProfitEstimated());
+                        o.getStatus() != OrderStatus.REFUNDED && o.getStatus() != OrderStatus.CANCELLED, o.isProfitEstimated());
             }
         }
         if (drop.isActive()) {
             for (DropshipOrder o : dropshipOrders(client.getId(), start, to, zone)) {
                 months.add(day(o, zone), DropshipProfitMath.profit(o, rules), DropshipProfitMath.roiCost(o, rules),
                         !DropshipProfitMath.CANCELLED.equals(o.getStatus()), false);
+            }
+        }
+        if (client.getMonthlyAdsCost() != null && client.getMonthlyAdsCost().signum() > 0) {
+            for (java.time.YearMonth m = java.time.YearMonth.from(start); !m.isAfter(java.time.YearMonth.from(to)); m = m.plusMonths(1)) {
+                LocalDate end = m.atEndOfMonth().isAfter(to) ? to : m.atEndOfMonth();
+                months.addCost(m.atDay(1), ClientRoiCalc.adsCost(client.getMonthlyAdsCost(), m.atDay(1), end));
             }
         }
         r.setMonths(months.rows(to, va));
@@ -507,7 +519,7 @@ public class ClientDetailService {
                     "Their profit looks higher than it is · add what you paid the supplier", noCost, null, "/dropshipping-orders", null));
         }
         if (noFee > 0) {
-            att.add(new AttentionItem("missing-fee", "dropship", "info", noFee + " order(s) without an eBay fee",
+            att.add(new AttentionItem("missing-fee", "dropship", "info", noFee + " order(s) without a marketplace fee",
                     "Add the final value fee so the profit is right", noFee, null, "/dropshipping-orders", null));
         }
         if (refunded > 0) {

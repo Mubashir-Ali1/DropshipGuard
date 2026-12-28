@@ -77,6 +77,32 @@ public class AuthController {
                 auth.changePassword(who, req.currentPassword(), req.newPassword(), AuthInterceptor.bearer(http))));
     }
 
+    public record ExtensionRequest(String label) {
+    }
+
+    @Operation(summary = "Connect the order capture extension", description = "Makes a token for the extension, shown once. "
+            + "It can only read and save orders from order pages, and lasts until it is unused for 60 days (at most a year).")
+    @PostMapping(value = "/extensions", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CommonView> connectExtension(@RequestBody(required = false) ExtensionRequest req, HttpServletRequest http) {
+        AuthService.ExtensionToken t = auth.connectExtension(AuthInterceptor.current(http), req == null ? null : req.label(),
+                AdminKeyInterceptor.clientIp(http), http.getHeader("User-Agent"));
+        return ResponseEntity.ok(new CommonView(200, "Extension connected", t));
+    }
+
+    @Operation(summary = "My connected extensions")
+    @GetMapping(value = "/extensions", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CommonView> extensions(HttpServletRequest http) {
+        return ResponseEntity.ok(new CommonView(200, "OK", auth.extensions(AuthInterceptor.current(http))));
+    }
+
+    @Operation(summary = "Disconnect an extension", description = "Its next call is refused.")
+    @DeleteMapping(value = "/extensions/{connection}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CommonView> disconnectExtension(@PathVariable String connection, HttpServletRequest http) {
+        // Only the caller's own extensions can be found (the service looks them up by user).
+        auth.disconnectExtension(AuthInterceptor.current(http), connection);
+        return ResponseEntity.ok(new CommonView(200, "Extension disconnected"));
+    }
+
     // ── owner only (checked by AuthInterceptor) ──
 
     @Operation(summary = "All accounts (owner)")

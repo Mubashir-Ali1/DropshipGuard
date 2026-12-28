@@ -20,6 +20,8 @@ import java.util.TreeMap;
  *   ROI          = profit ÷ all costs (eBay fees included)
  *   client ROI   = (profit − VA share) ÷ all costs
  * </pre>
+ * The client's monthly per-click ads cost (not tied to an order) is a cost too: it comes off the profit, spread
+ * over the days of each month.
  *
  * Percents have one decimal; null when nothing was spent.
  */
@@ -43,6 +45,24 @@ public final class ClientRoiCalc {
     public static BigDecimal clientProfit(BigDecimal profit, int vaSharePct) {
         BigDecimal p = profit == null ? BigDecimal.ZERO : profit;
         return p.subtract(vaShare(p, vaSharePct)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * The client's monthly ads cost for the days from {@code from} to {@code to} (both included): each calendar month
+     * counts its share of days, so a whole month costs exactly the monthly amount.
+     */
+    public static BigDecimal adsCost(BigDecimal monthly, LocalDate from, LocalDate to) {
+        if (monthly == null || monthly.signum() <= 0 || from == null || to == null || to.isBefore(from)) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1)) {
+            LocalDate a = from.isAfter(m.atDay(1)) ? from : m.atDay(1);
+            LocalDate b = to.isBefore(m.atEndOfMonth()) ? to : m.atEndOfMonth();
+            long days = java.time.temporal.ChronoUnit.DAYS.between(a, b) + 1;
+            total = total.add(monthly.multiply(BigDecimal.valueOf(days)).divide(BigDecimal.valueOf(m.lengthOfMonth()), 6, RoundingMode.HALF_UP));
+        }
+        return total.setScale(2, RoundingMode.HALF_UP);
     }
 
     /** ROI percent, one decimal; null when nothing was spent. */
@@ -74,6 +94,16 @@ public final class ClientRoiCalc {
             if (estimate) {
                 estimated.add(m);
             }
+        }
+
+        /** A cost of the month that isn't an order (the monthly ads cost): off the profit, into the costs. */
+        public void addCost(LocalDate day, BigDecimal cost) {
+            if (day == null || cost == null || cost.signum() <= 0) {
+                return;
+            }
+            BigDecimal[] a = byMonth.computeIfAbsent(YearMonth.from(day), k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            a[0] = a[0].subtract(cost);
+            a[1] = a[1].add(cost);
         }
 
         /**

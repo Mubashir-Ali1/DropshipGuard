@@ -72,12 +72,12 @@ class AuthInterceptorTest {
         auth = mock(AuthService.class);
         access = mock(AccessService.class);
         interceptor = new AuthInterceptor(auth, access);
-        when(auth.authenticate("owner-token")).thenReturn(OWNER);
-        when(auth.authenticate("anna-token")).thenReturn(ANNA);
-        when(auth.authenticate("sara-token")).thenReturn(SARA);
-        when(auth.authenticate("omar-token")).thenReturn(OMAR);
-        when(auth.authenticate("none-token")).thenReturn(NOBODY);
-        when(auth.authenticate(null)).thenThrow(AuthException.unauthorized("Please sign in."));
+        when(auth.authenticateCaller("owner-token")).thenReturn(new AuthService.Caller(OWNER, false));
+        when(auth.authenticateCaller("anna-token")).thenReturn(new AuthService.Caller(ANNA, false));
+        when(auth.authenticateCaller("sara-token")).thenReturn(new AuthService.Caller(SARA, false));
+        when(auth.authenticateCaller("omar-token")).thenReturn(new AuthService.Caller(OMAR, false));
+        when(auth.authenticateCaller("none-token")).thenReturn(new AuthService.Caller(NOBODY, false));
+        when(auth.authenticateCaller(null)).thenThrow(AuthException.unauthorized("Please sign in."));
     }
 
     private static HandlerMethod handler(Class<?> type, String method) {
@@ -104,7 +104,7 @@ class AuthInterceptorTest {
     @Test
     void signInIsOpen() {
         assertTrue(run(req("POST", "/auth/login", null), handler(AuthController.class, "login")));
-        verify(auth, never()).authenticate(any());
+        verify(auth, never()).authenticateCaller(any());
     }
 
     @Test
@@ -195,7 +195,7 @@ class AuthInterceptorTest {
 
     @Test
     void aTemporaryPasswordOnlyAllowsChangingIt() {
-        when(auth.authenticate("temp-token")).thenReturn(new AuthUser("va-t", "T", "t@x", "VA", false, true));
+        when(auth.authenticateCaller("temp-token")).thenReturn(new AuthService.Caller(new AuthUser("va-t", "T", "t@x", "VA", false, true), false));
         assertEquals(403, refused(req("GET", "/order/get-by-id", "temp-token"), handler(OrderController.class, "getOrderById")));
         assertTrue(run(req("POST", "/auth/change-password", "temp-token"), handler(AuthController.class, "changePassword")));
     }
@@ -249,5 +249,22 @@ class AuthInterceptorTest {
         r.setParameter("orderId", "so-1");
         assertTrue(run(r, handler(OrderController.class, "deleteOrder")));
         assertTrue(run(req("POST", "/client/create", "owner-token"), handler(ClientController.class, "createClient")));
+    }
+
+    @Test
+    void anExtensionTokenOnlyReachesTheCaptureCalls() {
+        when(auth.authenticateCaller("ext-token")).thenReturn(new AuthService.Caller(ANNA, true));
+        assertTrue(run(req("POST", "/capture/check", "ext-token"), handler(org.example.controller.CaptureController.class, "check")));
+        assertTrue(run(req("GET", "/auth/me", "ext-token"), handler(AuthController.class, "me")));
+        assertTrue(run(req("POST", "/auth/logout", "ext-token"), handler(AuthController.class, "logout")));
+        assertEquals(403, refused(req("GET", "/order/get-by-id", "ext-token"), handler(OrderController.class, "getOrderById")));
+        // Nor can it make more tokens or change the password.
+        assertEquals(403, refused(req("POST", "/auth/extensions", "ext-token"), handler(AuthController.class, "connectExtension")));
+        assertEquals(403, refused(req("POST", "/auth/change-password", "ext-token"), handler(AuthController.class, "changePassword")));
+        // A browser sign-in reaches the capture calls too, as the role allows: Sara only looks at orders.
+        assertTrue(run(req("POST", "/capture/check", "sara-token"), handler(org.example.controller.CaptureController.class, "check")));
+        assertEquals(403, refused(req("POST", "/capture/save", "sara-token"), handler(org.example.controller.CaptureController.class, "save")));
+        assertTrue(run(req("POST", "/capture/save", "omar-token"), handler(org.example.controller.CaptureController.class, "save")));
+        assertEquals(403, refused(req("POST", "/capture/check", "none-token"), handler(org.example.controller.CaptureController.class, "check")));
     }
 }

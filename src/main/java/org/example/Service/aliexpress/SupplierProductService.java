@@ -207,7 +207,7 @@ public class SupplierProductService {
         if (!v.isAvailable()) {
             v.getWarnings().add(v.getUnavailableReason() != null ? v.getUnavailableReason() : "This product isn't available on AliExpress right now.");
         } else if (v.getVariantCount() > 0 && v.getInStockVariants() == 0) {
-            v.getWarnings().add("Out of stock on AliExpress (every variant). Pause or set your eBay quantity to 0 to avoid cancellations.");
+            v.getWarnings().add("Out of stock on AliExpress (every variant). Pause or set your listing quantity to 0 to avoid cancellations.");
         } else if (v.getInStockVariants() < v.getVariantCount()) {
             v.getWarnings().add((v.getVariantCount() - v.getInStockVariants()) + " of " + v.getVariantCount() + " variants are out of stock.");
         }

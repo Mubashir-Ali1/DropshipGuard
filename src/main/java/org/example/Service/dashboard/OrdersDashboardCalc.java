@@ -29,9 +29,10 @@ import java.util.Map;
  * Pure maths for the stock orders dashboard: no database, so every rule is unit-tested.
  *
  * Per order (same as the Stock orders page):
- *   order earning = sale - eBay fees - shipping label - refund - return label + eBay fee credit
+ *   order earning = sale - marketplace fees - ad fees - shipping label - refund - return label + fee credit
  *   profit        = the client's formula result (falls back to order earning - item cost)
- * Cancelled orders were never charged, so they only count as "cancelled".
+ * Cancelled orders only count as "cancelled", plus the loss kept on them (a label not voided, fees not credited),
+ * which comes off the profit and counts as a cost for ROI.
  */
 public final class OrdersDashboardCalc {
 
@@ -58,14 +59,28 @@ public final class OrdersDashboardCalc {
             return BigDecimal.ZERO;
         }
         OrderRefund r = o.getRefund();
-        BigDecimal v = nz(o.getSalePrice()).subtract(nz(o.getEbayFees())).subtract(nz(o.getShippingCost()));
+        BigDecimal v = nz(o.getSalePrice()).subtract(nz(o.getEbayFees())).subtract(nz(o.getAdFees())).subtract(nz(o.getShippingCost()));
         if (r != null) {
             v = v.subtract(nz(r.getAmount())).subtract(nz(r.getReturnShippingCost())).add(nz(r.getEbayFeeCredit()));
         }
         return v;
     }
 
+    /** What a cancelled order still cost (kept in the order or the extension), 0 for other orders. */
+    public static BigDecimal cancelledLoss(SalesOrder o) {
+        return o.getStatus() == OrderStatus.CANCELLED ? nz(o.getCancelledLoss()).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+    }
+
+    /** The order's VAT on the sale kept (lowered by a refund). */
+    public static BigDecimal vat(SalesOrder o) {
+        return counted(o) ? org.example.Service.profit.ProfitCalculator.vatKept(o, o.netRevenue()) : BigDecimal.ZERO;
+    }
+
+    /** The formula's profit; a cancelled order's is minus its kept loss. */
     public static BigDecimal profit(SalesOrder o) {
+        if (o.getStatus() == OrderStatus.CANCELLED) {
+            return cancelledLoss(o).negate();
+        }
         return o.getNetProfit() != null ? o.getNetProfit() : earning(o).subtract(nz(o.getCostOfGoods()));
     }
 
@@ -75,7 +90,7 @@ public final class OrdersDashboardCalc {
      */
     public static BigDecimal roiCost(SalesOrder o) {
         if (!counted(o)) {
-            return BigDecimal.ZERO;
+            return cancelledLoss(o);
         }
         return o.netRevenue().subtract(profit(o)).max(BigDecimal.ZERO);
     }
@@ -122,6 +137,10 @@ public final class OrdersDashboardCalc {
         for (SalesOrder o : orders) {
             if (!counted(o)) {
                 k.setCancelled(k.getCancelled() + 1);
+                BigDecimal loss = cancelledLoss(o);
+                k.setCancelledLoss(k.getCancelledLoss().add(loss));
+                k.setNetProfit(k.getNetProfit().subtract(loss));
+                k.setRoiCost(k.getRoiCost().add(loss));
                 continue;
             }
             OrderRefund r = o.getRefund();
@@ -131,6 +150,8 @@ public final class OrdersDashboardCalc {
             grossFees = grossFees.add(nz(o.getEbayFees()));
             BigDecimal fees = nz(o.getEbayFees()).subtract(r == null ? BigDecimal.ZERO : nz(r.getEbayFeeCredit()));
             k.setEbayFees(k.getEbayFees().add(fees));
+            k.setAdFees(k.getAdFees().add(nz(o.getAdFees())));
+            k.setVat(k.getVat().add(vat(o)));
             k.setShipping(k.getShipping().add(nz(o.getShippingCost())).add(r == null ? BigDecimal.ZERO : nz(r.getReturnShippingCost())));
             if (r != null) {
                 k.setRefunds(k.getRefunds().add(nz(r.getAmount())));
@@ -154,6 +175,9 @@ public final class OrdersDashboardCalc {
         k.setSales(money(k.getSales()));
         k.setRefunds(money(k.getRefunds()));
         k.setEbayFees(money(k.getEbayFees()));
+        k.setAdFees(money(k.getAdFees()));
+        k.setVat(money(k.getVat()));
+        k.setCancelledLoss(money(k.getCancelledLoss()));
         k.setShipping(money(k.getShipping()));
         k.setOrderEarning(money(k.getOrderEarning()));
         k.setItemCost(money(k.getItemCost()));
@@ -161,7 +185,8 @@ public final class OrdersDashboardCalc {
         k.setOtherCosts(money(k.getOtherCosts()));
         k.setRoiCost(money(k.getRoiCost()));
         k.setRoi(pct(k.getNetProfit(), k.getRoiCost()));
-        k.setFormulaAdjustment(money(k.getNetProfit().subtract(k.getOrderEarning().subtract(k.getItemCost()).subtract(k.getOtherCosts()))));
+        k.setFormulaAdjustment(money(k.getNetProfit().subtract(k.getOrderEarning().subtract(k.getItemCost()).subtract(k.getOtherCosts())
+                .subtract(k.getVat()).subtract(k.getCancelledLoss()))));
         k.setMargin(pct(k.getNetProfit(), k.getSales().subtract(k.getRefunds())));
         k.setFeeRate(pct(grossFees, k.getSales()));
         if (k.getOrders() > 0) {
@@ -192,6 +217,9 @@ public final class OrdersDashboardCalc {
         OrdersDashboardView.Waterfall w = new OrdersDashboardView.Waterfall();
         w.setSales(k.getSales());
         w.setEbayFees(k.getEbayFees());
+        w.setAdFees(k.getAdFees());
+        w.setVat(k.getVat());
+        w.setCancelledLoss(k.getCancelledLoss());
         w.setShipping(k.getShipping());
         w.setRefunds(k.getRefunds());
         w.setItemCost(k.getItemCost());
@@ -256,7 +284,7 @@ public final class OrdersDashboardCalc {
 
     /** The biggest cost, in words: "Shipping takes 45% of the sale". */
     static String cause(BigDecimal sales, BigDecimal[] c) {
-        String[] names = {"eBay fees", "Shipping", "Item cost", "Refunds"};
+        String[] names = {"Marketplace fees", "Shipping", "Item cost", "Refunds"};
         int top = 0;
         for (int i = 1; i < c.length; i++) {
             if (c[i].compareTo(c[top]) > 0) {
@@ -350,7 +378,7 @@ public final class OrdersDashboardCalc {
         if (toShip.getLate() > 0) {
             list.add(new Attention("late-shipping", "danger",
                     toShip.getLate() + " order(s) not shipped for " + LATE_AFTER_DAYS + "+ days",
-                    "Oldest is " + toShip.getOldestAgeDays() + " day(s) old. Late shipping hurts your eBay seller rating.",
+                    "Oldest is " + toShip.getOldestAgeDays() + " day(s) old. Late shipping hurts your seller rating.",
                     toShip.getLate(), null, "PENDING"));
         }
 
@@ -364,7 +392,7 @@ public final class OrdersDashboardCalc {
             list.add(new Attention("open-returns", stale ? "danger" : "warn",
                     returns.size() + " return(s) open",
                     (stale ? "One has been open " + oldest + " days. " : "")
-                            + "When a parcel arrives, record the refund. eBay expects it within 2 business days.",
+                            + "When a parcel arrives, record the refund. The marketplace expects it within 2 business days.",
                     returns.size(), null, "RETURN_REQUESTED"));
         }
 
@@ -388,7 +416,7 @@ public final class OrdersDashboardCalc {
 
         if (now.getFeeRate() != null && before.getFeeRate() != null && before.getOrders() > 0
                 && now.getFeeRate().subtract(before.getFeeRate()).compareTo(FEE_RISE_POINTS) >= 0) {
-            list.add(new Attention("fee-rise", "warn", "eBay fees rose to " + now.getFeeRate().toPlainString() + "% of sales",
+            list.add(new Attention("fee-rise", "warn", "Marketplace fees rose to " + now.getFeeRate().toPlainString() + "% of sales",
                     "Up from " + before.getFeeRate().toPlainString() + "% last period. Check promoted listings and category fees.",
                     0, null, null));
         }
@@ -403,7 +431,7 @@ public final class OrdersDashboardCalc {
         long autoFilled = all.stream().filter(o -> o.getRefund() != null && o.getRefund().isAutoFilled()).count();
         if (autoFilled > 0) {
             list.add(new Attention("refund-details", "info", autoFilled + " older refund(s) need their real amounts",
-                    "They were filled in automatically without the return label or eBay fee credit.", (int) autoFilled, null, "REFUNDS"));
+                    "They were filled in automatically without the return label or marketplace fee credit.", (int) autoFilled, null, "REFUNDS"));
         }
 
         if (best != null) {

@@ -13,6 +13,9 @@ public interface SalesOrderRepository extends MongoRepository<SalesOrder, String
 
     boolean existsByClientIdAndEbayOrderNumberAndItemId(String clientId, String ebayOrderNumber, String itemId);
 
+    /** Same order line: variationKey is "" when the listing has no variation. */
+    boolean existsByClientIdAndEbayOrderNumberAndItemIdAndVariationKey(String clientId, String ebayOrderNumber, String itemId, String variationKey);
+
     boolean existsByItemId(String itemId);
 
     List<SalesOrder> findByClientId(String clientId);

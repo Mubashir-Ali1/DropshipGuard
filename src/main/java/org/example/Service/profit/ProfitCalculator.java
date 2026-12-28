@@ -82,9 +82,12 @@ public class ProfitCalculator {
         order.setCostOfGoods(costOfGoods);
         order.setProfitEstimated(shortage > 0);
         String freeText = client == null ? null : client.getProfitFormula();
+        BigDecimal adFees = nz(order.getAdFees()).max(BigDecimal.ZERO);
+        BigDecimal vat = vatKept(order, sale);
         if (savedRules != null || freeText == null || freeText.isBlank()) {
             DropshipProfitRules rules = savedRules != null ? savedRules : new DropshipProfitRules();
-            StockProfitMath.Result res = StockProfitMath.compute(rules, sale, qty, costOfGoods, fees, shipping, order.getOtherCharges());
+            StockProfitMath.Result res = StockProfitMath.compute(rules, sale, qty, costOfGoods, fees, adFees, vat, shipping,
+                    order.getOtherCharges());
             order.setNetProfit(res.profit());
             order.setOtherCosts(res.otherCosts());
             order.setProfitFormulaUsed(StockProfitMath.sentence(rules));
@@ -99,13 +102,27 @@ public class ProfitCalculator {
 
         order.setProfitFormulaUsed(formula);
         try {
-            order.setNetProfit(evaluator.evaluate(formula, inputs));
+            // The old free-text formulas have no ad fee or VAT variable: those are real costs, so they come off after.
+            order.setNetProfit(evaluator.evaluate(formula, inputs).subtract(adFees).subtract(vat).setScale(2, RoundingMode.HALF_UP));
             order.setProfitError(null);
         } catch (BusinessException | ArithmeticException ex) {
             // A bad formula must not block recording the order; the error is shown on the order instead.
             order.setNetProfit(null);
             order.setProfitError(ex.getMessage());
         }
+    }
+
+    /** The order's VAT on the sale kept: lowered in proportion by a refund, none after a full one. */
+    public static BigDecimal vatKept(SalesOrder order, BigDecimal saleKept) {
+        BigDecimal vat = nz(order.getVat()).max(BigDecimal.ZERO);
+        BigDecimal sale = nz(order.getSalePrice());
+        if (vat.signum() == 0 || order.getRefund() == null) {
+            return vat;
+        }
+        if (sale.signum() <= 0 || nz(saleKept).signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return vat.multiply(saleKept).divide(sale, 2, RoundingMode.HALF_UP).min(vat);
     }
 
     /** Cost of the units that went back into stock, at the batch cost the order currently carries for them. */

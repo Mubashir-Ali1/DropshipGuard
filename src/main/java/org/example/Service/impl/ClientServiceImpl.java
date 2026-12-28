@@ -58,6 +58,21 @@ public class ClientServiceImpl implements ClientService {
             return new CommonView(400, roiError);
         }
         client.setRoiTarget(req.getRoiTarget() == null ? Client.DEFAULT_ROI_TARGET : req.getRoiTarget());
+        ClientStores.Result stores = ClientStores.clean(req.getStores(), null);
+        if (stores.error() != null) {
+            return new CommonView(400, stores.error());
+        }
+        if (!stores.stores().isEmpty() && !isNullOrEmpty(req.getUserId())) {
+            String clash = ClientStores.clash(stores.stores(), null, clientRepository.findByUserId(req.getUserId()));
+            if (clash != null) {
+                return new CommonView(409, clash);
+            }
+        }
+        client.setStores(stores.stores());
+        String sellerError = ClientSellerSettings.apply(client, req, java.time.LocalDate.now());
+        if (sellerError != null) {
+            return new CommonView(400, sellerError);
+        }
         client.setCreatedDate(LocalDateTime.now());
 
         Client saved = clientRepository.save(client);
@@ -106,6 +121,9 @@ public class ClientServiceImpl implements ClientService {
         if (HiddenFieldsModule.hiddenFromCaller(Perm.SEE_AGREEMENT)) {
             req.setClientProfitShare(client.getClientProfitShare());
         }
+        if (HiddenFieldsModule.hiddenFromCaller(Perm.SEE_COSTS)) {
+            req.setMonthlyAdsCost(null);
+        }
     }
 
     @Override
@@ -140,10 +158,27 @@ public class ClientServiceImpl implements ClientService {
             return new CommonView(400, roiError);
         }
 
+        // Stores: null = an older form that doesn't send them, so they stay as they are.
+        List<org.example.entity.ClientStore> stores = client.getStores();
+        if (req.getStores() != null) {
+            ClientStores.Result cleaned = ClientStores.clean(req.getStores(), client.getStores());
+            if (cleaned.error() != null) {
+                return new CommonView(400, cleaned.error());
+            }
+            stores = cleaned.stores();
+        }
+
         // The owner never changes through an edit (a missing or different userId in the request is ignored).
         String ownerId = isNullOrEmpty(client.getUserId()) ? blankToNull(req.getUserId()) : client.getUserId();
         if (ownerId != null) {
-            for (Client other : clientRepository.findByUserId(ownerId)) {
+            List<Client> othersOfTheVa = clientRepository.findByUserId(ownerId);
+            if (req.getStores() != null && stores != null && !stores.isEmpty()) {
+                String clash = ClientStores.clash(stores, client.getId(), othersOfTheVa);
+                if (clash != null) {
+                    return new CommonView(409, clash);
+                }
+            }
+            for (Client other : othersOfTheVa) {
                 if (other.getId() == null || other.getId().equals(client.getId())) {
                     continue;
                 }
@@ -175,6 +210,11 @@ public class ClientServiceImpl implements ClientService {
         if (req.getRoiTarget() != null) {
             client.setRoiTarget(req.getRoiTarget());
         }
+        client.setStores(stores);
+        String sellerError = ClientSellerSettings.apply(client, req, java.time.LocalDate.now());
+        if (sellerError != null) {
+            return new CommonView(400, sellerError);
+        }
 
         Client updated = clientRepository.save(client);
         var changes = org.example.Service.team.ActivityService.diff(before, snapshot(updated));
@@ -197,7 +237,19 @@ public class ClientServiceImpl implements ClientService {
                 .text("Currency", c.getClientCurrency())
                 .text("Client's profit share", c.getClientProfitShare() + "%")
                 .text("ROI target", c.getRoiTarget() == null ? null : c.getRoiTarget() + "%")
+                .text("Stores", ClientStores.describe(c.getStores()))
+                .text("Seller type", c.getSellerType() == null ? null : c.getSellerType() == org.example.enums.SellerType.BUSINESS ? "Business" : "Private")
+                .text("VAT", vatText(c))
                 .map();
+    }
+
+    private static String vatText(Client c) {
+        if (c.getVatMode() == null || c.getVatMode() == org.example.enums.VatMode.NONE) {
+            return c.getVatMode() == null ? null : "Not registered";
+        }
+        String what = c.getVatMode() == org.example.enums.VatMode.STANDARD ? "Standard 20%"
+                : "Flat rate " + (c.getVatRate() == null ? "?" : c.getVatRate().stripTrailingZeros().toPlainString()) + "%";
+        return c.getVatFrom() == null ? what : what + " from " + c.getVatFrom();
     }
 
     private static final int MAX_NAME = 80;

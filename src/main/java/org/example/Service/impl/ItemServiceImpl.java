@@ -123,6 +123,7 @@ public class ItemServiceImpl implements ItemService {
                 .text("Title", i.getItemTitle())
                 .text("Item number", i.getItemNumber())
                 .money("Selling price", i.getSellingPrice())
+                .money("Default postage", i.getDefaultPostage())
                 .text("Low stock alert at", i.getLowStockThreshold())
                 .text("Supplier", i.getSupplierName())
                 .text("Supplier email", i.getSupplierEmail())
@@ -167,6 +168,10 @@ public class ItemServiceImpl implements ItemService {
         if (req.getLowStockThreshold() != null && req.getLowStockThreshold() < 0) {
             throw BusinessException.badRequest("lowStockThreshold cannot be negative");
         }
+        if (req.getDefaultPostage() != null && (req.getDefaultPostage().signum() < 0
+                || req.getDefaultPostage().compareTo(new java.math.BigDecimal("100000")) > 0)) {
+            throw BusinessException.badRequest("Check the default postage (0 or more, and not too high)");
+        }
         if (req.getSellingPrice() != null && req.getSellingPrice().signum() < 0) {
             throw BusinessException.badRequest("The selling price can't be negative");
         }
@@ -182,6 +187,10 @@ public class ItemServiceImpl implements ItemService {
         item.setLowStockThreshold(req.getLowStockThreshold());
         item.setSellingPrice(req.getSellingPrice() == null ? null
                 : req.getSellingPrice().setScale(2, java.math.RoundingMode.HALF_UP));
+        // Left out (older forms): keep the saved one.
+        if (req.getDefaultPostage() != null) {
+            item.setDefaultPostage(req.getDefaultPostage().setScale(2, java.math.RoundingMode.HALF_UP));
+        }
         item.setSupplierName(req.getSupplierName());
         item.setSupplierEmail(req.getSupplierEmail());
         item.setSupplierPhone(req.getSupplierPhone());

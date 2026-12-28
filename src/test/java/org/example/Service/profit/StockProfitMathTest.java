@@ -55,7 +55,7 @@ class StockProfitMathTest {
         // 50 - 20 - 6.50 - 4 - 1.50
         assertEquals(d("18.00"), o.getNetProfit());
         assertEquals(d("1.50"), o.getOtherCosts());
-        assertEquals("Sale − Item cost − eBay fees − Shipping − Other charges", o.getProfitFormulaUsed());
+        assertEquals("Sale − Item cost − Marketplace fees − Ad fees − VAT − Shipping − Other charges", o.getProfitFormulaUsed());
     }
 
     @Test

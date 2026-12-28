@@ -93,17 +93,21 @@ public class DropshipDataService {
     }
 
     /** A product as typed on the page. */
-    public record ProductInput(String title, String itemNumber, String aliexpressUrl, Long revision) {
+    /** defaultPostage: postage per order when not bought on the marketplace (null on update = keep). */
+    public record ProductInput(String title, String itemNumber, String aliexpressUrl, Long revision, BigDecimal defaultPostage) {
     }
 
     /**
      * An order as typed on the page. itemId = the product; or newProduct to create the product with the order.
      * unitCost (optional) becomes the product's "last unit cost".
+     * adFees / vat / cancelledLoss: null keeps the saved figure on an edit (older pages don't send them), 0 on a new order.
+     * itemVariation: the listing's variation, when the same listing is in one order twice (null on an edit = keep).
      */
     public record OrderInput(String itemId, ProductInput newProduct, Instant date, String orderNumber, BigDecimal itemPrice, Integer quantity,
                              BigDecimal shippingCharged, BigDecimal shippingCost, BigDecimal ebayFees, BigDecimal otherCharges,
                              BigDecimal productCost, BigDecimal unitCost, String buyer, String trackingNumber, String country, String status, String notes,
-                             String supplierName, String supplierEmail, String supplierPhone, String supplierLink, Long revision) {
+                             String supplierName, String supplierEmail, String supplierPhone, String supplierLink, Long revision,
+                             BigDecimal adFees, BigDecimal vat, BigDecimal cancelledLoss, String itemVariation) {
     }
 
     public record OrderSaved(DropshipOrder order, DropshipProduct product, boolean productCreated) {
@@ -176,12 +180,15 @@ public class DropshipDataService {
             if ("stock".equals(product.getSourcingType())) {
                 throw BusinessException.badRequest("\"" + product.getTitle() + "\" is a stock item. Record it on the Stock orders page.");
             }
+            // A new product can't have orders yet; an existing one can't be in this order twice.
+            checkDuplicate(cid, o.getOrderKey(), lineKey(product.getId(), o.getItemVariation()), null, o.getOrderNumber(), product.getTitle());
         }
         Instant now = Instant.now();
         if (created) {
             product = mongo.insert(product, PRODUCTS);
         }
         copyProduct(o, product);
+        o.setLineKey(lineKey(product.getId(), o.getItemVariation()));
         if (costsHidden()) {
             // A team member who can't see costs doesn't type one: the product's last unit cost is used,
             // or none (the order then shows up as missing its cost for the VA).
@@ -192,7 +199,11 @@ public class DropshipDataService {
         o.setCreatedBy(userId);
         o.setUpdatedAt(now);
         o.setUpdatedBy(userId);
-        o = mongo.insert(o, ORDERS);
+        try {
+            o = mongo.insert(o, ORDERS);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw BusinessException.conflict("Order " + o.getOrderNumber() + " was just added (maybe by someone else). Refresh to see it.");
+        }
         product = rememberUnitCost(product, costsHidden() ? null : in.unitCost(), userId);
         activity.record(cid, ActivityService.DROPSHIP, "ADDED", "Added order " + o.getOrderNumber() + " (" + o.getItemTitle() + ")", o.getId());
         return new OrderSaved(o, product, created);
@@ -214,7 +225,9 @@ public class DropshipDataService {
         }
         applyOrderFields(o, in, cid, o.getId());
         OrderLimits.check(o.getCreatedBy(), OrderLimits.dayOf(o.getDate()), "change");
+        checkDuplicate(cid, o.getOrderKey(), lineKey(product.getId(), o.getItemVariation()), o.getId(), o.getOrderNumber(), product.getTitle());
         copyProduct(o, product);
+        o.setLineKey(lineKey(product.getId(), o.getItemVariation()));
         o.setUpdatedAt(Instant.now());
         o.setUpdatedBy(userId);
         o = save(o, ORDERS, "order");
@@ -224,6 +237,24 @@ public class DropshipDataService {
             activity.record(cid, ActivityService.DROPSHIP, "CHANGED", "Changed order " + o.getOrderNumber(), changes, o.getId());
         }
         return new OrderSaved(o, product, false);
+    }
+
+    /**
+     * Stores how an order line came from the capture extension, and the page facts that aren't typed fields: an open
+     * return (badge only) and a cancelled order's kept loss. Null leaves a value as it is.
+     */
+    public DropshipOrder recordCapture(String clientId, String orderId, org.example.entity.CaptureInfo info, Instant returnOpenAt,
+                                       BigDecimal cancelledLoss) {
+        String cid = requireClient(clientId);
+        Update u = new Update().set("capture", info).inc("revision", 1);
+        if (returnOpenAt != null) {
+            u.set("returnOpenAt", returnOpenAt);
+        }
+        if (cancelledLoss != null) {
+            u.set("cancelledLoss", money(cancelledLoss, "The cancelled order's loss"));
+        }
+        mongo.updateFirst(new Query(Criteria.where("_id").is(orderId).and("clientId").is(cid)), u, DropshipOrder.class, ORDERS);
+        return findOrder(cid, orderId);
     }
 
     public DropshipOrder setStatus(String clientId, String orderId, String status, String userId) {
@@ -293,7 +324,11 @@ public class DropshipDataService {
         if (o.getId() != null && mongo.exists(new Query(Criteria.where("_id").is(o.getId())), ORDERS)) {
             throw BusinessException.conflict("Order " + o.getOrderNumber() + " is already back in the orders.");
         }
-        if (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())), ORDERS)) {
+        if (o.getLineKey() == null) {
+            o.setLineKey(lineKey(o.getItemId(), o.getItemVariation()));
+        }
+        if (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())
+                .and("lineKey").is(o.getLineKey())), ORDERS)) {
             throw BusinessException.conflict("Order " + o.getOrderNumber() + " was added again after it was deleted. "
                     + "Delete the new one first if you want this one back.");
         }
@@ -324,8 +359,12 @@ public class DropshipDataService {
         mongo.insert(p, PRODUCTS);
         int back = 0;
         for (DropshipOrder o : b.getOrders()) {
+            if (o.getLineKey() == null) {
+                o.setLineKey(lineKey(o.getItemId(), o.getItemVariation()));
+            }
             boolean taken = (o.getId() != null && mongo.exists(new Query(Criteria.where("_id").is(o.getId())), ORDERS))
-                    || (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())), ORDERS));
+                    || (o.getOrderKey() != null && mongo.exists(new Query(Criteria.where("clientId").is(cid).and("orderKey").is(o.getOrderKey())
+                    .and("lineKey").is(o.getLineKey())), ORDERS));
             if (!taken) {
                 o.setRevision(null);
                 mongo.insert(o, ORDERS);
@@ -358,8 +397,12 @@ public class DropshipDataService {
                 .text("Quantity", o.getQuantity())
                 .money("Buyer shipping", o.getShippingCharged())
                 .money("Shipping cost", o.getShippingCost())
-                .money("eBay fees", o.getEbayFees())
+                .money("Marketplace fees", o.getEbayFees())
                 .money("Other charges", o.getOtherCharges())
+                .money("Ad fees", o.getAdFees())
+                .money("VAT", o.getVat())
+                .money("Cancelled loss", o.getCancelledLoss())
+                .text("Variation", o.getItemVariation())
                 .money("Item cost", o.getProductCost())
                 .text("Buyer", o.getBuyer())
                 .text("Tracking", o.getTrackingNumber())
@@ -384,21 +427,12 @@ public class DropshipDataService {
         Integer oldQty = o.getQuantity();
         String no = cleanOrderNumber(in.orderNumber());
         if (no.isEmpty()) {
-            throw BusinessException.badRequest("Enter the eBay order number.");
+            throw BusinessException.badRequest("Enter the order number.");
         }
         if (no.length() > MAX_ORDER_NUMBER) {
-            throw BusinessException.badRequest("An eBay order number is at most " + MAX_ORDER_NUMBER + " characters.");
+            throw BusinessException.badRequest("An order number is at most " + MAX_ORDER_NUMBER + " characters.");
         }
         String key = orderKey(no);
-        Query dup = new Query(Criteria.where("clientId").is(cid).and("orderKey").is(key));
-        if (selfId != null) {
-            dup.addCriteria(Criteria.where("_id").ne(selfId));
-        }
-        DropshipOrder other = mongo.findOne(dup, DropshipOrder.class, ORDERS);
-        if (other != null) {
-            throw BusinessException.conflict("Order " + other.getOrderNumber() + " is already recorded ("
-                    + Optional.ofNullable(other.getItemTitle()).orElse("another product") + ").");
-        }
         Instant date = in.date();
         if (date == null) {
             throw BusinessException.badRequest("Pick the order date.");
@@ -435,8 +469,25 @@ public class DropshipDataService {
         o.setItemPrice(price);
         o.setShippingCharged(money(in.shippingCharged(), "Shipping paid by the buyer"));
         o.setShippingCost(money(in.shippingCost(), "Shipping cost"));
-        o.setEbayFees(money(in.ebayFees(), "The eBay fee"));
+        o.setEbayFees(money(in.ebayFees(), "The marketplace fee"));
         o.setOtherCharges(money(in.otherCharges(), "Other charges"));
+        // Left out (older pages): keep the saved figure; a new order starts at 0.
+        if (in.adFees() != null || selfId == null) {
+            o.setAdFees(money(in.adFees(), "Ad fees"));
+        }
+        if (in.vat() != null || selfId == null) {
+            o.setVat(money(in.vat(), "VAT"));
+        }
+        if (in.cancelledLoss() != null || selfId == null) {
+            o.setCancelledLoss(money(in.cancelledLoss(), "The cancelled order's loss"));
+        }
+        if (in.itemVariation() != null || selfId == null) {
+            String variation = clean(in.itemVariation(), 121);
+            if (variation.length() > 120) {
+                throw BusinessException.badRequest("Keep the variation under 120 characters.");
+            }
+            o.setItemVariation(variation.isEmpty() ? null : variation);
+        }
         if (costsHidden()) {
             // Keep the saved cost (they never saw it); a new quantity changes it in proportion.
             BigDecimal kept = o.getProductCost();
@@ -524,11 +575,11 @@ public class DropshipDataService {
                 throw BusinessException.badRequest("A return label only applies when the buyer sent the item back. Leave it at 0.");
             }
             BigDecimal fees = nzMoney(o.getEbayFees());
-            BigDecimal credit = money(in.ebayFeeCredit(), "The eBay fee credit");
+            BigDecimal credit = money(in.ebayFeeCredit(), "The marketplace fee credit");
             if (credit.compareTo(fees) > 0) {
                 throw BusinessException.badRequest(fees.signum() == 0
-                        ? "No eBay fee is recorded on this order, so eBay can't give any back. Leave the fee credit at 0."
-                        : "eBay can't give back more than the fee you paid on this order (" + fmt(fees, cur) + ").");
+                        ? "No marketplace fee is recorded on this order, so the marketplace can't give any back. Leave the fee credit at 0."
+                        : "The marketplace can't give back more than the fee you paid on this order (" + fmt(fees, cur) + ").");
             }
             r = new DropshipRefund();
             r.setType(in.type());
@@ -660,8 +711,8 @@ public class DropshipDataService {
                         + fmt(gross, cur) + ") or more. Change the refund first.");
             }
             if (nzMoney(r.getEbayFeeCredit()).compareTo(nzMoney(o.getEbayFees())) > 0) {
-                throw BusinessException.badRequest("The refund has an eBay fee credit of " + fmt(r.getEbayFeeCredit(), cur)
-                        + ", more than the new eBay fee (" + fmt(o.getEbayFees(), cur) + "). Change the refund first.");
+                throw BusinessException.badRequest("The refund has a marketplace fee credit of " + fmt(r.getEbayFeeCredit(), cur)
+                        + ", more than the new marketplace fee (" + fmt(o.getEbayFees(), cur) + "). Change the refund first.");
             }
         }
         SupplierClaim c = o.getSupplierClaim();
@@ -766,6 +817,10 @@ public class DropshipDataService {
         p.setItemNumber(itemNo);
         p.setAliexpressUrl(url);
         p.setAliProductId(aliId);
+        // Left out (older pages): keep the saved one.
+        if (in.defaultPostage() != null) {
+            p.setDefaultPostage(money(in.defaultPostage(), "The default postage"));
+        }
         p.setUpdatedAt(Instant.now());
         p.setUpdatedBy(userId);
         p = save(p, PRODUCTS, "product");
@@ -822,6 +877,9 @@ public class DropshipDataService {
         p.setAliexpressUrl(url);
         p.setAliProductId(aliId);
         p.setSourcingType("dropship");
+        if (in.defaultPostage() != null) {
+            p.setDefaultPostage(money(in.defaultPostage(), "The default postage"));
+        }
         p.setCreatedAt(now);
         p.setCreatedBy(userId);
         p.setUpdatedAt(now);
@@ -869,7 +927,7 @@ public class DropshipDataService {
             throw BusinessException.badRequest("Keep the product name under " + MAX_TITLE + " characters.");
         }
         if (itemNo.length() > MAX_ITEM_NUMBER) {
-            throw BusinessException.badRequest("An eBay item number is at most " + MAX_ITEM_NUMBER + " characters.");
+            throw BusinessException.badRequest("An item number is at most " + MAX_ITEM_NUMBER + " characters.");
         }
         String key = slug(title);
         for (DropshipProduct other : mongo.find(new Query(Criteria.where("clientId").is(cid)), DropshipProduct.class, PRODUCTS)) {
@@ -880,7 +938,7 @@ public class DropshipDataService {
                 throw BusinessException.conflict("\"" + other.getTitle() + "\" already uses this AliExpress product.");
             }
             if (!itemNo.isEmpty() && itemNo.equalsIgnoreCase(nz(other.getItemNumber()))) {
-                throw BusinessException.conflict("\"" + other.getTitle() + "\" already uses this eBay item number.");
+                throw BusinessException.conflict("\"" + other.getTitle() + "\" already uses this item number.");
             }
             if (key.equals(slug(other.getTitle()))) {
                 throw BusinessException.conflict("Another product is already called \"" + other.getTitle() + "\".");
@@ -891,7 +949,7 @@ public class DropshipDataService {
     private void assertNotStock(String cid, String itemNo) {
         Optional<Item> stock = items.findByClientIdAndItemNumber(cid, itemNo);
         if (stock.isPresent()) {
-            throw BusinessException.conflict("eBay item #" + itemNo + " is a stock item (\"" + stock.get().getItemTitle()
+            throw BusinessException.conflict("Item #" + itemNo + " is a stock item (\"" + stock.get().getItemTitle()
                     + "\"). Record its orders on the Stock orders page.");
         }
     }
@@ -992,11 +1050,29 @@ public class DropshipDataService {
         return v.setScale(2, RoundingMode.HALF_UP);
     }
 
-    static String cleanOrderNumber(String v) {
+    public static String cleanOrderNumber(String v) {
         return (v == null ? "" : v).replaceAll("^[\\s\\u00A0\\u200B\\uFEFF\"'`‘’“”,;]+|[\\s\\u00A0\\u200B\\uFEFF\"'`‘’“”,;]+$", "");
     }
 
-    static String orderKey(String no) {
+    /** Which line of an order: the product, plus the variation when the same listing is in the order twice. */
+    public static String lineKey(String productId, String variation) {
+        String v = variation == null ? "" : variation.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        return nz(productId) + "|" + v;
+    }
+
+    /** One line per product (and variation) per order number of a client. */
+    private void checkDuplicate(String cid, String orderKey, String lineKey, String selfId, String orderNumber, String title) {
+        Query dup = new Query(Criteria.where("clientId").is(cid).and("orderKey").is(orderKey).and("lineKey").is(lineKey));
+        if (selfId != null) {
+            dup.addCriteria(Criteria.where("_id").ne(selfId));
+        }
+        if (mongo.exists(dup, ORDERS)) {
+            throw BusinessException.conflict("Order " + orderNumber + " is already recorded for \"" + title
+                    + "\". Edit that order instead of adding it again.");
+        }
+    }
+
+    public static String orderKey(String no) {
         return cleanOrderNumber(no).replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 

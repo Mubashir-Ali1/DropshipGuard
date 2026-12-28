@@ -13,7 +13,7 @@ import java.util.List;
  *
  * <pre>
  * profit = sale kept (sale price − refund)
- *          − item cost (units not put back into stock) − eBay fees (less refund credit)
+ *          − item cost (units not put back into stock) − marketplace fees (less refund credit) − ad fees − VAT
  *          − shipping label (+ return label) − other charges        (each can be left out)
  *          − extra costs: % of the sale kept, an amount per order, or an amount per unit
  * </pre>
@@ -30,6 +30,12 @@ public final class StockProfitMath {
 
     public static Result compute(DropshipProfitRules rules, BigDecimal saleKept, int quantity, BigDecimal costOfGoods,
                                  BigDecimal fees, BigDecimal shipping, BigDecimal otherCharges) {
+        return compute(rules, saleKept, quantity, costOfGoods, fees, BigDecimal.ZERO, BigDecimal.ZERO, shipping, otherCharges);
+    }
+
+    /** @param vat the VAT on the sale kept (already lowered by a refund) */
+    public static Result compute(DropshipProfitRules rules, BigDecimal saleKept, int quantity, BigDecimal costOfGoods,
+                                 BigDecimal fees, BigDecimal adFees, BigDecimal vat, BigDecimal shipping, BigDecimal otherCharges) {
         DropshipProfitRules r = rules == null ? new DropshipProfitRules() : rules;
         DropshipProfitRules.Costs d = r.getDeduct() == null ? new DropshipProfitRules.Costs() : r.getDeduct();
         BigDecimal sale = nz(saleKept);
@@ -39,6 +45,12 @@ public final class StockProfitMath {
         }
         if (d.isEbayFees()) {
             profit = profit.subtract(nz(fees));
+        }
+        if (d.isAdFees()) {
+            profit = profit.subtract(nz(adFees).max(BigDecimal.ZERO));
+        }
+        if (d.isVat()) {
+            profit = profit.subtract(nz(vat).max(BigDecimal.ZERO));
         }
         if (d.isShippingCost()) {
             profit = profit.subtract(nz(shipping));
@@ -74,7 +86,9 @@ public final class StockProfitMath {
         List<String> parts = new ArrayList<>();
         parts.add("Sale");
         if (d.isProductCost()) parts.add("Item cost");
-        if (d.isEbayFees()) parts.add("eBay fees");
+        if (d.isEbayFees()) parts.add("Marketplace fees");
+        if (d.isAdFees()) parts.add("Ad fees");
+        if (d.isVat()) parts.add("VAT");
         if (d.isShippingCost()) parts.add("Shipping");
         if (d.isOtherCharges()) parts.add("Other charges");
         if (r.getExtraCosts() != null) {

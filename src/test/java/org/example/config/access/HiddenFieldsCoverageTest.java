@@ -34,6 +34,10 @@ class HiddenFieldsCoverageTest {
             "DropshipOrder.otherCharges", "DropshipOrder.refund", "DropshipOrder.statusBeforeRefund",
             "SalesOrder.salePrice", "SalesOrder.ebayFees", "SalesOrder.shippingCost", "SalesOrder.otherCharges",
             "SalesOrder.refund", "SalesOrder.profitEstimated",
+            // Ad fees, like the other fees, are on the order page for whoever saves it.
+            "DropshipOrder.adFees", "SalesOrder.adFees",
+            // What the extension last read on the order page (fees, label, refund): what every member saving it sees there.
+            "CaptureFacts.*", "CaptureInfo.unknownFees",
             "DropshipRefund.amount", "DropshipRefund.returnShippingCost", "DropshipRefund.ebayFeeCredit",
             "OrderRefund.amount", "OrderRefund.returnShippingCost", "OrderRefund.ebayFeeCredit",
             "AddOrderDraft.draft",
@@ -62,7 +66,8 @@ class HiddenFieldsCoverageTest {
             "OrdersDashboardView$Kpis.orderEarning", "OrdersDashboardView$Kpis.feeRate", "OrdersDashboardView$Kpis.refundedOrders",
             "OrdersDashboardView$Kpis.profitEstimated", "OrdersDashboardView$Kpis.avgOrderValue",
             "OrdersDashboardView$SeriesPoint.sales", "OrdersDashboardView$SeriesPoint.orderEarning", "OrdersDashboardView$SeriesPoint.refunds",
-            "OrdersDashboardView$Waterfall.sales", "OrdersDashboardView$Waterfall.ebayFees", "OrdersDashboardView$Waterfall.refunds",
+            "OrdersDashboardView$Waterfall.sales", "OrdersDashboardView$Waterfall.ebayFees", "OrdersDashboardView$Waterfall.adFees",
+            "OrdersDashboardView$Kpis.adFees", "OrdersDashboardView$Waterfall.refunds",
             "OrdersDashboardView$ItemRow.sales", "OrdersDashboardView$ItemRow.orderEarning", "OrdersDashboardView$ItemRow.refunds",
             "OrdersDashboardView$MonthView.earningSoFar", "OrdersDashboardView$Buyers.repeatOrderShare",
             "OrdersDashboardView$GoalView.expectedByNow", "OrdersDashboardView$GoalView.projectedPct",

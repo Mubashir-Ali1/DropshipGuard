@@ -56,7 +56,7 @@ public class DropshipController {
                     + "currency = price currency (e.g. USD, GBP, EUR). When country or currency is missing, the client's "
                     + "country / currency is used, then the defaults. A country or currency AliExpress can't price in falls "
                     + "back to the default with a warning. "
-                    + "clientId + itemNumber (optional) make sure the eBay item isn't a stock item. "
+                    + "clientId + itemNumber (optional) make sure the item isn't a stock item. "
                     + "fresh=true asks AliExpress again (at most once every 2 minutes per product).")
     @Needs({Perm.DROP_ADD, Perm.DROP_EDIT, Perm.DROP_PRODUCTS, Perm.PRICE_TRACKER})
     @GetMapping(value = "/aliexpress/product", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -106,7 +106,7 @@ public class DropshipController {
         return a != null && !a.isBlank() ? a : b;
     }
 
-    @Operation(summary = "Is this eBay item a stock item?",
+    @Operation(summary = "Is this item a stock item?",
             description = "sourcingType = STOCK when the item is in the client's stock list (never checked against AliExpress), otherwise null.")
     @Needs({Perm.DROP_ADD, Perm.DROP_EDIT, Perm.DROP_PRODUCTS})
     @GetMapping(value = "/sourcing-check", produces = MediaType.APPLICATION_JSON_VALUE)

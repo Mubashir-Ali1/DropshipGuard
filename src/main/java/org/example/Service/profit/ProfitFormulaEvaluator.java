@@ -38,7 +38,7 @@ public class ProfitFormulaEvaluator {
         vars.put("quantity", "Units in the order");
         vars.put("unitCost", "Average cost of one unit (from the batches it came from)");
         vars.put("costOfGoods", "Cost of all units in the order (quantity x unit cost)");
-        vars.put("ebayFees", "eBay fees for the order");
+        vars.put("ebayFees", "Marketplace fees for the order");
         vars.put("shipping", "Shipping cost paid by the seller");
         vars.put("clientProfitShare", "Client's profit share percentage, e.g. 30 for 30%");
         VARIABLES = java.util.Collections.unmodifiableMap(vars);

@@ -150,7 +150,9 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             h.setProfitSharePct(vaSharePct(c));
             try {
                 StockDashboardView v = build(c, period[0], period[1], days, today);
-                fillHealth(h, v, dropshipFigures(c.getId(), period[0], period[1], days, zoneId));
+                fillHealth(h, v, dropshipFigures(c.getId(), period[0], period[1], days, zoneId),
+                        org.example.Service.dashboard.ClientRoiCalc.adsCost(c.getMonthlyAdsCost(), period[0], period[1]),
+                        org.example.Service.dashboard.ClientRoiCalc.adsCost(c.getMonthlyAdsCost(), period[0].minusDays(days), period[0].minusDays(1)));
             } catch (Exception ex) {
                 // One client's data problem must not hide every other client.
                 LOG.warn("Overview: client {} failed", c.getId(), ex);
@@ -227,7 +229,8 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         LocalDate prevFrom = from.minusDays(days);
         Query q = new Query(Criteria.where("clientId").is(clientId)
                 .and("date").gte(prevFrom.atStartOfDay(zone).toInstant()).lt(to.plusDays(1).atStartOfDay(zone).toInstant()));
-        q.fields().include("date", "status", "itemPrice", "quantity", "shippingCharged", "shippingCost", "ebayFees", "otherCharges", "productCost",
+        q.fields().include("date", "status", "itemPrice", "quantity", "shippingCharged", "shippingCost", "ebayFees", "adFees", "vat", "cancelledLoss",
+                "otherCharges", "productCost",
                 "refund", "supplierClaim");
         DropshipProfitRules rules = DropshipProfitFormulaService.savedRules(mongo, DropshipProfitFormulaService.Scope.DROPSHIP, clientId);
         int orders = 0;
@@ -268,8 +271,12 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         }
     }
 
-    /** Stock and dropshipping together: sales, profit, margin, orders, changes, your share and the health score. */
-    static void fillHealth(org.example.bean.response.ClientsOverviewView.ClientHealth h, StockDashboardView v, DropshipFigures d) {
+    /**
+     * Stock and dropshipping together: sales, profit, margin, orders, changes, your share and the health score.
+     * {@code ads} / {@code prevAds}: the client's monthly ads cost for the period and the one before, off the profit.
+     */
+    static void fillHealth(org.example.bean.response.ClientsOverviewView.ClientHealth h, StockDashboardView v, DropshipFigures d,
+                           BigDecimal ads, BigDecimal prevAds) {
         h.setItemCount(v.getItemCount());
         h.setHasStock(v.getItemCount() > 0);
         h.setHasDropshipping(d.active());
@@ -281,9 +288,10 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         h.setDropshipProfit(d.profit());
 
         BigDecimal sales = money(nz(v.getCurrent().getRevenue()).add(d.sales()));
-        BigDecimal profit = money(nz(v.getCurrent().getProfit()).add(d.profit()));
+        BigDecimal profit = money(nz(v.getCurrent().getProfit()).add(d.profit()).subtract(nz(ads)));
         BigDecimal prevSales = nz(v.getPrevious().getRevenue()).add(d.previousSales());
-        BigDecimal prevProfit = nz(v.getPrevious().getProfit()).add(d.previousProfit());
+        BigDecimal prevProfit = nz(v.getPrevious().getProfit()).add(d.previousProfit()).subtract(nz(prevAds));
+        h.setAdsCost(money(nz(ads)));
         BigDecimal margin = pct(profit, sales);
         h.setSales(sales);
         h.setProfit(profit);
@@ -304,7 +312,7 @@ public class StockDashboardServiceImpl implements StockDashboardService {
                 ? money(profit.multiply(BigDecimal.valueOf(h.getProfitSharePct())).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
                 : money(BigDecimal.ZERO));
         // ROI: the client pays every cost; the VA's share comes off a profit, a loss stays with the client.
-        BigDecimal roiCost = money(nz(v.getCurrent().getRoiCost()).add(nz(d.roiCost())));
+        BigDecimal roiCost = money(nz(v.getCurrent().getRoiCost()).add(nz(d.roiCost())).add(nz(ads)));
         h.setRoiCost(roiCost);
         h.setRoi(org.example.Service.dashboard.ClientRoiCalc.roi(profit, roiCost));
         h.setClientProfit(money(profit.subtract(h.getVaShare())));
@@ -353,9 +361,9 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         v.setItemCount(items.size());
         v.setOtherCurrencyItems(items.size() - sameCurrency.size());
 
-        // ── orders (cancelled excluded; refunded kept apart: they only add their loss to profit) ──
+        // ── orders (refunded kept apart: they only add what they kept and lost to profit; cancelled only their kept loss) ──
         List<SalesOrder> loaded = orderRepository.findInRange(
-                clientId, loadFrom.atStartOfDay(), to.plusDays(1).atStartOfDay(), java.util.EnumSet.of(org.example.enums.OrderStatus.CANCELLED));
+                clientId, loadFrom.atStartOfDay(), to.plusDays(1).atStartOfDay(), java.util.EnumSet.noneOf(org.example.enums.OrderStatus.class));
         List<SalesOrder> orders = new ArrayList<>();
         List<SalesOrder> refundedOrders = new ArrayList<>();
         int otherCurrency = 0;
@@ -367,6 +375,12 @@ public class StockDashboardServiceImpl implements StockDashboardService {
             if (!currency.equalsIgnoreCase(oc)) {
                 if (in(o, from, to)) {
                     otherCurrency++;
+                }
+                continue;
+            }
+            if (o.getStatus() == org.example.enums.OrderStatus.CANCELLED) {
+                if (org.example.Service.dashboard.OrdersDashboardCalc.cancelledLoss(o).signum() > 0) {
+                    refundedOrders.add(o);
                 }
                 continue;
             }
@@ -1100,7 +1114,8 @@ public class StockDashboardServiceImpl implements StockDashboardService {
 
     /**
      * @param refunded closed refunds sold in the same window: they don't count as orders or units sold, but what
-     *                 was kept, what was lost and the return costs still belong in revenue and profit
+     *                 was kept, what was lost and the return costs still belong in revenue and profit. Also the
+     *                 cancelled orders with a kept loss: no revenue, the loss comes off the profit.
      */
     private static Kpis kpis(List<SalesOrder> orders, List<SalesOrder> refunded) {
         Kpis k = kpis(orders);
@@ -1110,9 +1125,12 @@ public class StockDashboardServiceImpl implements StockDashboardService {
         BigDecimal revenue = k.getRevenue(), cogs = k.getCogs(), profit = k.getProfit(), roiCost = k.getRoiCost();
         for (SalesOrder o : refunded) {
             roiCost = roiCost.add(roiCostOf(o));
+            profit = profit.add(profitOf(o));
+            if (o.getStatus() == org.example.enums.OrderStatus.CANCELLED) {
+                continue;
+            }
             revenue = revenue.add(o.netRevenue());
             cogs = cogs.add(nz(o.getCostOfGoods()));
-            profit = profit.add(profitOf(o));
         }
         k.setRevenue(money(revenue));
         k.setCogs(money(cogs));
@@ -1149,11 +1167,17 @@ public class StockDashboardServiceImpl implements StockDashboardService {
 
     /** Everything an order cost, for ROI: what was kept from the buyer minus the profit (never below zero). */
     static BigDecimal roiCostOf(SalesOrder o) {
+        if (o.getStatus() == org.example.enums.OrderStatus.CANCELLED) {
+            return org.example.Service.dashboard.OrdersDashboardCalc.cancelledLoss(o);
+        }
         return o.netRevenue().subtract(profitOf(o)).max(BigDecimal.ZERO);
     }
 
     /** The client's formula result; if it couldn't be worked out, sale - fees - shipping - stock cost. */
     static BigDecimal profitOf(SalesOrder o) {
+        if (o.getStatus() == org.example.enums.OrderStatus.CANCELLED) {
+            return org.example.Service.dashboard.OrdersDashboardCalc.cancelledLoss(o).negate();
+        }
         if (o.getNetProfit() != null) {
             return o.getNetProfit();
         }

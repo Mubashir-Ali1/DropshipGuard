@@ -73,11 +73,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             OrderLimits.check(null, (req.getOrderDate() != null ? req.getOrderDate() : LocalDateTime.now()).toLocalDate(), "add");
             validateCurrency(req.getCurrencyType(), item, client);
             if (StringUtils.isNullOrEmpty(req.getEbayOrderNumber()) || req.getEbayOrderNumber().isBlank()) {
-                throw BusinessException.badRequest("Enter the eBay order number");
+                throw BusinessException.badRequest("Enter the order number");
             }
             String ebayOrderNumber = req.getEbayOrderNumber().trim();
-            if (orderRepository.existsByClientIdAndEbayOrderNumberAndItemId(client.getId(), ebayOrderNumber, item.getId())) {
-                throw BusinessException.conflict("eBay order " + ebayOrderNumber + " is already recorded for \""
+            String variation = trim(req.getItemVariation(), 120);
+            if (orderRepository.existsByClientIdAndEbayOrderNumberAndItemIdAndVariationKey(client.getId(), ebayOrderNumber, item.getId(), variationKey(variation))) {
+                throw BusinessException.conflict("Order " + ebayOrderNumber + " is already recorded for \""
                         + item.getItemTitle() + "\". Edit that order instead of adding it again.");
             }
             OrderStatus status = req.getStatus() == null ? OrderStatus.PENDING : req.getStatus();
@@ -92,6 +93,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             SalesOrder order = new SalesOrder();
             order.setClientId(client.getId());
             order.setEbayOrderNumber(ebayOrderNumber);
+            order.setItemVariation(variation);
+            order.setVariationKey(variationKey(variation));
             copyEditableFields(req, order, client);
             setItem(order, item);
             order.setQuantity(req.getQuantity());
@@ -103,7 +106,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             order.setUpdatedDate(order.getCreatedDate());
 
             stockLedger.allocate(order, item, client);
-            return orderRepository.save(order);
+            try {
+                return orderRepository.save(order);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw BusinessException.conflict("Order " + ebayOrderNumber + " was just added (maybe by someone else). Refresh to see it.");
+            }
         });
         activity.record(saved.getClientId(), ActivityService.STOCK, "ADDED",
                 "Added order " + saved.getEbayOrderNumber() + " (" + saved.getItemTitle() + ")", saved.getId());
@@ -160,6 +167,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 // Closed orders keep their numbers; only the note can still change.
                 validateText(req);
                 order.setNotes(trim(req.getNotes(), 1000));
+                // A cancelled order's kept loss (labels not voided, fees not credited) can still be set.
+                if (order.getStatus() == OrderStatus.CANCELLED && req.getCancelledLoss() != null) {
+                    order.setCancelledLoss(extra(req.getCancelledLoss(), "The cancelled order's loss"));
+                }
                 if (req.getTrackingNumber() != null) {
                     order.setTrackingNumber(TrackingNumber.clean(req.getTrackingNumber()));
                 }
@@ -176,8 +187,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                             + ", so the sale price must stay above that. Change or remove the refund first.");
                 }
                 if (refund.getEbayFeeCredit() != null && nz(req.getEbayFees()).compareTo(refund.getEbayFeeCredit()) < 0) {
-                    throw BusinessException.badRequest("eBay gave back " + fmt(refund.getEbayFeeCredit(), order.getCurrencyType())
-                            + " of the fees on this order's refund, so the eBay fees can't be lower than that.");
+                    throw BusinessException.badRequest("The marketplace gave back " + fmt(refund.getEbayFeeCredit(), order.getCurrencyType())
+                            + " of the fees on this order's refund, so the marketplace fees can't be lower than that.");
                 }
             }
 
@@ -189,8 +200,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     ? order.getEbayOrderNumber() : req.getEbayOrderNumber().trim();
             boolean itemChanged = !newItem.getId().equals(order.getItemId());
             if ((itemChanged || !newOrderNumber.equals(order.getEbayOrderNumber()))
-                    && orderRepository.existsByClientIdAndEbayOrderNumberAndItemId(client.getId(), newOrderNumber, newItem.getId())) {
-                throw BusinessException.conflict("eBay order " + newOrderNumber + " is already recorded for \""
+                    && orderRepository.existsByClientIdAndEbayOrderNumberAndItemIdAndVariationKey(client.getId(), newOrderNumber, newItem.getId(),
+                    order.getVariationKey() == null ? "" : order.getVariationKey())) {
+                throw BusinessException.conflict("Order " + newOrderNumber + " is already recorded for \""
                         + newItem.getItemTitle() + "\"");
             }
             order.setEbayOrderNumber(newOrderNumber);
@@ -302,7 +314,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             message = "Order cancelled. Its " + saved.getQuantity() + " unit(s) are back in stock (or no longer waiting)";
         } else if (saved.getStatus() == OrderStatus.RETURN_REQUESTED) {
             message = "Return started for order " + saved.getEbayOrderNumber()
-                    + ". When the parcel arrives, use \"Record refund\" to say what came back. eBay expects the refund within 2 business days of receiving it.";
+                    + ". When the parcel arrives, use \"Record refund\" to say what came back. The marketplace expects the refund within 2 business days of receiving it.";
         } else if (req.getStatus() == OrderStatus.DELIVERED && saved.getStatusHistory().size() > 1
                 && saved.getStatusHistory().get(saved.getStatusHistory().size() - 2).getStatus() == OrderStatus.RETURN_REQUESTED) {
             message = "Return closed. The order is back to delivered and the sale stands.";
@@ -541,12 +553,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     private static BigDecimal feeCredit(BigDecimal value, SalesOrder order) {
-        BigDecimal credit = money(value, "The eBay fee credit");
+        BigDecimal credit = money(value, "The marketplace fee credit");
         BigDecimal fees = nz(order.getEbayFees());
         if (credit.compareTo(fees) > 0) {
             throw BusinessException.badRequest(fees.signum() == 0
-                    ? "No eBay fees are recorded on this order, so there's nothing for eBay to give back. Leave the fee credit at 0."
-                    : "eBay can't give back more than the fees you paid on this order (" + fmt(fees, order.getCurrencyType()) + ").");
+                    ? "No marketplace fees are recorded on this order, so there's nothing for the marketplace to give back. Leave the fee credit at 0."
+                    : "The marketplace can't give back more than the fees you paid on this order (" + fmt(fees, order.getCurrencyType()) + ").");
         }
         return credit;
     }
@@ -710,7 +722,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             if (o.getId() != null && orderRepository.existsById(o.getId())) {
                 throw BusinessException.conflict("Order " + o.getEbayOrderNumber() + " is already back in the orders.");
             }
-            if (orderRepository.existsByClientIdAndEbayOrderNumberAndItemId(client.getId(), o.getEbayOrderNumber(), item.getId())) {
+            if (o.getVariationKey() == null) {
+                o.setVariationKey(variationKey(o.getItemVariation()));
+            }
+            if (orderRepository.existsByClientIdAndEbayOrderNumberAndItemIdAndVariationKey(client.getId(), o.getEbayOrderNumber(), item.getId(), o.getVariationKey())) {
                 throw BusinessException.conflict("Order " + o.getEbayOrderNumber() + " was added again after it was deleted. "
                         + "Delete the new one first if you want this one back.");
             }
@@ -740,9 +755,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .text("Item", o.getItemTitle())
                 .text("Quantity", o.getQuantity())
                 .money("Sale price", o.getSalePrice())
-                .money("eBay fees", o.getEbayFees())
+                .money("Marketplace fees", o.getEbayFees())
                 .money("Shipping cost", o.getShippingCost())
                 .money("Other charges", o.getOtherCharges())
+                .money("Ad fees", o.getAdFees())
+                .money("VAT", o.getVat())
+                .money("Cancelled loss", o.getCancelledLoss())
                 .text("Buyer", o.getBuyerName())
                 .text("Tracking", o.getTrackingNumber())
                 .text("Status", o.getStatus() == null ? null : o.getStatus().getLabel())
@@ -776,10 +794,39 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.setEbayFees(nz(req.getEbayFees()));
         order.setShippingCost(nz(req.getShippingCost()));
         order.setOtherCharges(nz(req.getOtherCharges()));
+        // Left out (older pages): keep the saved figure; a new order starts at 0.
+        if (req.getAdFees() != null || order.getId() == null) {
+            order.setAdFees(extra(req.getAdFees(), "Ad fees"));
+        }
+        if (req.getVat() != null || order.getId() == null) {
+            order.setVat(extra(req.getVat(), "VAT"));
+        }
+        if (req.getCancelledLoss() != null || order.getId() == null) {
+            order.setCancelledLoss(extra(req.getCancelledLoss(), "The cancelled order's loss"));
+        }
         order.setCurrencyType(StringUtils.isNullOrEmpty(req.getCurrencyType())
                 ? (order.getCurrencyType() != null ? order.getCurrencyType() : client.getClientCurrency())
                 : req.getCurrencyType().trim().toUpperCase());
         order.setNotes(trim(req.getNotes(), 1000));
+    }
+
+    /** An optional extra amount: 0 when left out, never negative or absurd. */
+    private static BigDecimal extra(BigDecimal v, String label) {
+        if (v == null) {
+            return BigDecimal.ZERO;
+        }
+        if (v.signum() < 0) {
+            throw BusinessException.badRequest(label + " can't be negative");
+        }
+        if (v.compareTo(MAX_AMOUNT) > 0) {
+            throw BusinessException.badRequest("An amount is too large. Check for an extra digit.");
+        }
+        return v;
+    }
+
+    /** "" when there is no variation, else the variation lower case with single spaces. */
+    public static String variationKey(String variation) {
+        return variation == null ? "" : variation.trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
     }
 
     private static final int MAX_QTY = 1_000_000;
@@ -787,7 +834,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     private static void validateText(AddOrderReqParam req) {
         if (req.getEbayOrderNumber() != null && req.getEbayOrderNumber().trim().length() > 60) {
-            throw BusinessException.badRequest("The eBay order number is too long (60 characters max)");
+            throw BusinessException.badRequest("The order number is too long (60 characters max)");
         }
         if (req.getBuyerName() != null && req.getBuyerName().trim().length() > 120) {
             throw BusinessException.badRequest("The buyer name is too long (120 characters max)");
@@ -850,7 +897,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw BusinessException.badRequest("The sale price can't be negative");
         }
         if (req.getEbayFees() != null && req.getEbayFees().signum() < 0) {
-            throw BusinessException.badRequest("eBay fees can't be negative");
+            throw BusinessException.badRequest("Marketplace fees can't be negative");
         }
         if (req.getShippingCost() != null && req.getShippingCost().signum() < 0) {
             throw BusinessException.badRequest("Shipping cost can't be negative");

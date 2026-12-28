@@ -60,6 +60,10 @@ public class AuthService {
     static final Duration MAX_SHORT = Duration.ofDays(7);
     static final Duration MAX_LONG = Duration.ofDays(90);
     private static final Duration TOUCH_EVERY = Duration.ofMinutes(5);
+    /** "Connect extension" tokens: a VA doesn't want to reconnect it every week; revoked from the app at any time. */
+    static final Duration IDLE_EXTENSION = Duration.ofDays(60);
+    static final Duration MAX_EXTENSION = Duration.ofDays(365);
+    static final int MAX_EXTENSIONS = 10;
     private static final long LOCK_WINDOW_MS = 15 * 60_000L;
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -149,6 +153,14 @@ public class AuthService {
                            int clientCount, String vaId, String vaName, String title, int memberCount,
                            String roleId, String roleName, List<String> permissions, boolean allClients, List<String> clientIds,
                            Integer lockAfterDays, boolean ownOrdersOnly, Instant lastActiveAt) {
+    }
+
+    /** Who is calling, and whether with an extension token (which may only reach the capture calls). */
+    public record Caller(AuthUser user, boolean extension) {
+    }
+
+    /** A "Connect extension" token as the app lists it. {@code token} is only filled in once, when it is made. */
+    public record ExtensionToken(String id, String label, Instant createdAt, Instant lastSeenAt, Instant expiresAt, String token) {
     }
 
     public record LoginResult(String token, Instant expiresAt, boolean remember, UserView user) {
@@ -306,6 +318,11 @@ public class AuthService {
 
     /** The session behind a token, refreshed (sliding idle timeout). 401 when missing, expired or revoked. */
     public AuthUser authenticate(String token) {
+        return authenticateCaller(token).user();
+    }
+
+    /** Like {@link #authenticate}, and says whether the token is an extension's. */
+    public Caller authenticateCaller(String token) {
         if (token == null || token.isBlank() || token.length() > 200) {
             throw AuthException.unauthorized("Please sign in.");
         }
@@ -326,8 +343,9 @@ public class AuthService {
             throw AuthException.unauthorized(TEAM_CLOSED);
         }
         if (s.getLastSeenAt() == null || Duration.between(s.getLastSeenAt(), now).compareTo(TOUCH_EVERY) > 0) {
-            Instant cap = s.getCreatedAt() == null ? now : s.getCreatedAt().plus(s.isRemember() ? MAX_LONG : MAX_SHORT);
-            Instant next = now.plus(s.isRemember() ? IDLE_LONG : IDLE_SHORT);
+            Instant cap = s.getCreatedAt() == null ? now
+                    : s.getCreatedAt().plus(s.extension() ? MAX_EXTENSION : s.isRemember() ? MAX_LONG : MAX_SHORT);
+            Instant next = now.plus(s.extension() ? IDLE_EXTENSION : s.isRemember() ? IDLE_LONG : IDLE_SHORT);
             if (next.isAfter(cap)) {
                 next = cap;
             }
@@ -336,10 +354,64 @@ public class AuthService {
         }
         // A member's permissions are read on every call: a changed role applies at their next click.
         TeamRole role = u.memberRole() ? roles.roleOf(u) : null;
-        return new AuthUser(u.getId(), u.getName(), u.getEmail(), roleOf(u), u.ownerRole(),
+        return new Caller(new AuthUser(u.getId(), u.getName(), u.getEmail(), roleOf(u), u.ownerRole(),
                 Boolean.TRUE.equals(u.getMustChangePassword()), u.memberRole() ? u.getVaId() : u.getId(),
                 u.memberRole() ? TeamRoleService.permsOf(role) : null, u.memberRole() ? clientScope(u) : null,
-                u.memberRole() ? TeamRoleService.limitsOf(role) : org.example.config.access.OrderLimits.NONE);
+                u.memberRole() ? TeamRoleService.limitsOf(role) : org.example.config.access.OrderLimits.NONE), s.extension());
+    }
+
+    // ================================================================ "Connect extension" tokens
+
+    /**
+     * A token for the order capture extension, made from a signed-in browser. It is shown once; only its hash is
+     * kept. It can reach the capture calls only, and is revoked from the app (or with the user's other sessions).
+     */
+    public ExtensionToken connectExtension(AuthUser who, String labelIn, String ip, String userAgent) {
+        String label = labelIn == null ? "" : labelIn.trim().replaceAll("\\s+", " ");
+        if (label.isEmpty()) {
+            label = "Extension";
+        }
+        if (label.length() > 60) {
+            throw BusinessException.badRequest("Keep the name under 60 characters.");
+        }
+        Instant now = Instant.now();
+        long open = mongo.count(new Query(Criteria.where("userId").is(who.id()).and("kind").is(AuthSession.EXTENSION)
+                .and("expiresAt").gt(now)), SESSIONS);
+        if (open >= MAX_EXTENSIONS) {
+            throw BusinessException.badRequest("You have " + open + " connected extensions. Disconnect one you no longer use first.");
+        }
+        String token = newToken();
+        AuthSession s = new AuthSession();
+        s.setTokenHash(sha256(token));
+        s.setUserId(who.id());
+        s.setKind(AuthSession.EXTENSION);
+        s.setLabel(label);
+        s.setRemember(true);
+        s.setCreatedAt(now);
+        s.setLastSeenAt(now);
+        s.setExpiresAt(now.plus(IDLE_EXTENSION));
+        s.setIp(ip);
+        s.setUserAgent(userAgent == null ? null : userAgent.substring(0, Math.min(250, userAgent.length())));
+        AuthSession saved = mongo.insert(s, SESSIONS);
+        LOG.info("Extension connected for {} ({})", who.email(), label);
+        return new ExtensionToken(saved.getId(), label, now, now, s.getExpiresAt(), token);
+    }
+
+    /** The user's connected extensions, newest first. */
+    public List<ExtensionToken> extensions(AuthUser who) {
+        return mongo.find(new Query(Criteria.where("userId").is(who.id()).and("kind").is(AuthSession.EXTENSION)
+                        .and("expiresAt").gt(Instant.now())).with(Sort.by(Sort.Direction.DESC, "createdAt")), AuthSession.class, SESSIONS)
+                .stream().map(s -> new ExtensionToken(s.getId(), s.getLabel(), s.getCreatedAt(), s.getLastSeenAt(), s.getExpiresAt(), null))
+                .toList();
+    }
+
+    /** Disconnects one of the user's extensions: its next call is refused. */
+    public void disconnectExtension(AuthUser who, String id) {
+        if (id == null || id.isBlank()
+                || mongo.remove(new Query(Criteria.where("_id").is(id.trim()).and("userId").is(who.id()).and("kind").is(AuthSession.EXTENSION)),
+                SESSIONS).getDeletedCount() == 0) {
+            throw BusinessException.notFound("This extension is already disconnected.");
+        }
     }
 
     /** The clients a team member works on: null = all of their VA's clients. */

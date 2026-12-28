@@ -20,6 +20,8 @@ public class AddItemReqParam {
     private Integer lowStockThreshold;
     /** Selling price of one unit (optional). */
     private BigDecimal sellingPrice;
+    /** Postage per order when not bought on the marketplace (optional; null on update = keep). */
+    private BigDecimal defaultPostage;
     private String supplierName;
     private String supplierEmail;
     private String supplierPhone;

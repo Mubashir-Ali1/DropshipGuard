@@ -38,6 +38,9 @@ public class DropshipProduct {
     @Field(targetType = FieldType.DECIMAL128)
     @OnlyWith(Perm.DROP_COSTS)
     private BigDecimal lastUnitCost;
+    /** Postage the seller pays per order when it isn't bought on the marketplace (used when the page shows no label). */
+    @Field(targetType = FieldType.DECIMAL128)
+    private BigDecimal defaultPostage;
     private Instant createdAt;
     private String createdBy;
     private Instant updatedAt;

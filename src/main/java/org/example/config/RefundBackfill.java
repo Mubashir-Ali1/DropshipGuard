@@ -64,7 +64,7 @@ public class RefundBackfill implements ApplicationRunner {
                 r.setEbayFeeCredit(BigDecimal.ZERO);
                 r.setRefundDate(refundedOn(o));
                 r.setAutoFilled(true);
-                r.setNote("Added automatically for an order refunded before refunds were tracked. Add the return label and any eBay fee credit.");
+                r.setNote("Added automatically for an order refunded before refunds were tracked. Add the return label and any marketplace fee credit.");
                 r.setRecordedAt(LocalDateTime.now());
                 r.setUpdatedAt(r.getRecordedAt());
                 o.setRefund(r);

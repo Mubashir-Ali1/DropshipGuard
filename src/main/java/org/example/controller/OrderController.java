@@ -30,7 +30,7 @@ public class OrderController {
     private final SalesOrderService orderService;
     private final org.example.Service.OrdersDashboardService ordersDashboardService;
 
-    @Operation(summary = "Create order", description = "Record an eBay order and take its units from the item's batches (oldest first). "
+    @Operation(summary = "Create order", description = "Record an order and take its units from the item's batches (oldest first). "
             + "If stock is short the order is still accepted and flagged; a new batch fills it automatically.")
     @Needs(Perm.STOCK_ADD)
     @PostMapping(value = URIs.CREATE, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -78,7 +78,7 @@ public class OrderController {
     @Operation(summary = "Record or correct a refund", description = "FULL refunds the whole sale price; PARTIAL a part of it. "
             + "When the buyer sent the item back, say how many units came back and how many can be sold again (those go back "
             + "into stock). A refund with a return, or any full refund, closes the order as REFUNDED. A partial refund where "
-            + "the buyer keeps the item leaves the order open. Profit includes the refund, the return label and any eBay fee credit. "
+            + "the buyer keeps the item leaves the order open. Profit includes the refund, the return label and any marketplace fee credit. "
             + "On an already refunded order only the amounts, reason, tracking number, date and note can be corrected.")
     @Needs(Perm.STOCK_REFUNDS)
     @PutMapping(value = URIs.REFUND, produces = MediaType.APPLICATION_JSON_VALUE)

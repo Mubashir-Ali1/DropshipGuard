@@ -49,10 +49,13 @@ public final class OrdersGoalCalc {
         BigDecimal profit = BigDecimal.ZERO, earning = BigDecimal.ZERO;
         int orders = 0;
         for (SalesOrder o : sameCurrency) {
-            if (OrdersDashboardCalc.counted(o) && OrdersDashboardCalc.in(o, start, today)) {
+            if (OrdersDashboardCalc.in(o, start, today)) {
+                // A cancelled order's kept loss counts too (its profit is minus that loss).
                 profit = profit.add(OrdersDashboardCalc.profit(o));
-                earning = earning.add(OrdersDashboardCalc.earning(o));
-                orders++;
+                if (OrdersDashboardCalc.counted(o)) {
+                    earning = earning.add(OrdersDashboardCalc.earning(o));
+                    orders++;
+                }
             }
         }
         m.setProfitSoFar(OrdersDashboardCalc.money(profit));
@@ -65,12 +68,11 @@ public final class OrdersGoalCalc {
         BigDecimal lastProfit = BigDecimal.ZERO, lastSame = BigDecimal.ZERO;
         int lastOrders = 0;
         for (SalesOrder o : sameCurrency) {
-            if (!OrdersDashboardCalc.counted(o)) {
-                continue;
-            }
             if (OrdersDashboardCalc.in(o, lastStart, lastEnd)) {
                 lastProfit = lastProfit.add(OrdersDashboardCalc.profit(o));
-                lastOrders++;
+                if (OrdersDashboardCalc.counted(o)) {
+                    lastOrders++;
+                }
             }
             if (OrdersDashboardCalc.in(o, lastStart, lastSameDay)) {
                 lastSame = lastSame.add(OrdersDashboardCalc.profit(o));
@@ -93,9 +95,11 @@ public final class OrdersGoalCalc {
             BigDecimal hProfit = BigDecimal.ZERO;
             int hOrders = 0;
             for (SalesOrder o : sameCurrency) {
-                if (OrdersDashboardCalc.counted(o) && OrdersDashboardCalc.in(o, hFrom, hTo)) {
+                if (OrdersDashboardCalc.in(o, hFrom, hTo)) {
                     hProfit = hProfit.add(OrdersDashboardCalc.profit(o));
-                    hOrders++;
+                    if (OrdersDashboardCalc.counted(o)) {
+                        hOrders++;
+                    }
                 }
             }
             if (hOrders > 0) {

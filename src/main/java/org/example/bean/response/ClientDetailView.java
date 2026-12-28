@@ -124,6 +124,9 @@ public class ClientDetailView {
         /** The period: all costs, the profit, ROI on it, the VA's share, what the client keeps and their ROI. */
         @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal moneyIn = BigDecimal.ZERO;
+        /** The client's monthly per-click ads cost for the period (already in moneyIn and off the profit). */
+        @OnlyWith(Perm.SEE_COSTS)
+        private BigDecimal adsCost = BigDecimal.ZERO;
         @OnlyWith(Perm.SEE_PROFIT)
         private BigDecimal profit = BigDecimal.ZERO;
         @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})

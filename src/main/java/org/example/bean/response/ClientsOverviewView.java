@@ -87,6 +87,9 @@ public class ClientsOverviewView {
         /** ROI: all costs (eBay fees included), profit ÷ costs, the client's part (profit − your share) ÷ costs, and their target. */
         @OnlyWith(Perm.SEE_COSTS)
         private BigDecimal roiCost;
+        /** The client's monthly per-click ads cost for the period (already off the profit and in roiCost). */
+        @OnlyWith(Perm.SEE_COSTS)
+        private BigDecimal adsCost;
         @OnlyWith({Perm.SEE_COSTS, Perm.SEE_PROFIT})
         private BigDecimal roi;
         @OnlyWith(Perm.SEE_AGREEMENT)

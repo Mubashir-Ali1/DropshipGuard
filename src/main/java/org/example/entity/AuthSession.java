@@ -26,4 +26,14 @@ public class AuthSession {
     private Instant expiresAt;
     private String ip;
     private String userAgent;
+    /** null = a browser that signed in; {@link #EXTENSION} = a token made by "Connect extension" (can only save orders). */
+    private String kind;
+    /** The name the user gave the extension's token ("Work laptop"), so they can tell their tokens apart. */
+    private String label;
+
+    public static final String EXTENSION = "EXTENSION";
+
+    public boolean extension() {
+        return EXTENSION.equals(kind);
+    }
 }

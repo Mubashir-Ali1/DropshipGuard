@@ -800,7 +800,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         }
         sb.append('.');
         if (v.getSoldUnits() > 0) {
-            sb.append(' ').append(v.getSoldUnits()).append(" unit(s) went to eBay orders that were waiting for stock.");
+            sb.append(' ').append(v.getSoldUnits()).append(" unit(s) went to orders that were waiting for stock.");
         }
         return sb.toString();
     }

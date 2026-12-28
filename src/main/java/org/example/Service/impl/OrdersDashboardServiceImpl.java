@@ -157,7 +157,7 @@ public class OrdersDashboardServiceImpl implements OrdersDashboardService {
         if (s.getMeasured() >= 3 && s.getOnTimePct() != null && s.getOnTimePct().compareTo(BigDecimal.valueOf(80)) < 0) {
             extra.add(new Attention("slow-shipping", "warn",
                     "Only " + plain(s.getOnTimePct()) + "% of orders shipped within " + OrdersDashboardCalc.LATE_AFTER_DAYS + " days",
-                    "Faster handling helps your eBay seller rating and search ranking.", s.getMeasured(), null, null));
+                    "Faster handling helps your seller rating and search ranking.", s.getMeasured(), null, null));
         }
         v.getReturns().getByItem().stream()
                 .filter(i -> i.getReturned() >= 2 && i.getRate().compareTo(BigDecimal.valueOf(20)) >= 0)

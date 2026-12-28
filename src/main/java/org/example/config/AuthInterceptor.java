@@ -79,8 +79,13 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
         String path = path(request);
-        AuthUser user = auth.authenticate(bearer(request));
+        AuthService.Caller caller = auth.authenticateCaller(bearer(request));
+        AuthUser user = caller.user();
         request.setAttribute(ATTR, user);
+        if (caller.extension() && !extensionMayCall(path)) {
+            // An extension token only saves orders: everything else needs the app.
+            throw AuthException.forbidden("The extension can't do this. Open SellerCluster to do it.");
+        }
 
         if (user.mustChangePassword() && !path.startsWith(BASE + "/auth/")) {
             throw AuthException.forbidden("Choose your own password first.");
@@ -116,6 +121,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             }
         }
         return true;
+    }
+
+    /** What an extension token may reach: the capture calls, who it is signed in as, and signing itself out. */
+    static boolean extensionMayCall(String path) {
+        return path.startsWith(BASE + "/capture/") || path.equals(BASE + "/auth/me") || path.equals(BASE + "/auth/logout");
     }
 
     /** A team member's role must allow the call (any one of the permissions the endpoint needs). */
